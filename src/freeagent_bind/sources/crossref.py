@@ -46,7 +46,7 @@ def kb_crossref(query: str, limit: int = 5, need_evidence: bool = False) -> dict
             title = (row.get("title") or [""])[0]
             year = ""
             parts = ((row.get("issued") or {}).get("date-parts") or [[]])[0]
-            if parts:
+            if parts and parts[0] is not None:
                 year = str(parts[0])
             authors = [" ".join(x for x in (a.get("given"), a.get("family")) if x)
                        for a in (row.get("author") or [])]

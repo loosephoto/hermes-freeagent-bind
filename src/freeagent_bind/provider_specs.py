@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import http
 import json
+import math
 import os
 import ssl
 import subprocess
@@ -126,7 +127,9 @@ def provider_http(path: str, provider: str = "nous", payload: dict | None = None
         missing = S._provider_missing_settings(spec)
         raise RuntimeError(f"{provider} は未設定/未確認です。必要なenv設定: {', '.join(missing)}")
     url = f"{spec['base_url'].rstrip('/')}{path}"
-    headers = {"Authorization": f"Bearer {spec['key']}", "Accept": "application/json"}
+    headers = {"Accept": "application/json"}
+    if spec.get("key"):
+        headers["Authorization"] = f"Bearer {spec['key']}"
     data = None
     if payload is not None:
         data = S._dumps(payload).encode("utf-8")     # 孤立サロゲート・NaN を除いた UTF-8（上流が 400 にしない）
@@ -172,7 +175,7 @@ def _free_providers(row: dict) -> list[str]:
             continue
         pricing = p.get("pricing") or {}
         vals = [float(pricing[k]) for k in ("input", "output")
-                if isinstance(pricing.get(k), (int, float))]
+                if isinstance(pricing.get(k), (int, float)) and not isinstance(pricing.get(k), bool)]
         if vals and all(v == 0.0 for v in vals):
             out.append(name)
     return out
@@ -204,11 +207,14 @@ def hf_account_state(refresh: bool = False) -> dict:
     key = S.as_str(spec.get("key"))
     with _HF_ACCOUNT_LOCK:
         hit = dict(_HF_ACCOUNT) if _HF_ACCOUNT else {}
-    if hit and not refresh and S.now_ts() - S.as_float(hit.get("at"), 0.0) < _HF_WHOAMI_TTL_S:
+    cached_key = hit.get("key") if hit else None
+    ttl = _HF_WHOAMI_TTL_S if hit.get("checked") else min(_HF_WHOAMI_TTL_S, 30.0)
+    if (hit and not refresh and (cached_key is None or cached_key == key)
+            and S.now_ts() - S.as_float(hit.get("at"), 0.0) < ttl):
         return hit
     if not key:
         return {"checked": False, "at": S.now_ts(), "error": "HF_TOKEN 未設定"}
-    state: dict = {"checked": False, "at": S.now_ts()}
+    state: dict = {"checked": False, "at": S.now_ts(), "key": key}
     try:
         req = urllib.request.Request(_HF_WHOAMI_URL, headers={
             "Authorization": f"Bearer {key}", "Accept": "application/json"})
@@ -269,20 +275,34 @@ def _is_free(provider: str, row: dict) -> bool:
     for key in ("prompt", "completion", "input", "output", "request"):
         if key not in pricing or pricing.get(key) is None:
             continue
+        raw_val = pricing[key]
+        if isinstance(raw_val, bool):
+            return False
         try:
-            vals.append(float(pricing[key]))
-        except (TypeError, ValueError):
+            num = float(raw_val)
+            if not math.isfinite(num):
+                return False
+            vals.append(num)
+        except (TypeError, ValueError, OverflowError):
             return False
     return bool(vals) and all(v == 0.0 for v in vals)
 
 
 def _context_length(provider: str, raw: dict):
-    """文脈長。HF は**トップレベルに無く提供元ごと**にあるので最大値を採る（実測）。"""
+    """文脈長。HF は**トップレベルに無く提供元ごと**にあるので稼働中の最大値を採る（実測）。"""
     if _is_hf(provider):
         lens = [p.get("context_length") for p in (raw.get("providers") or [])
-                if isinstance(p, dict) and isinstance(p.get("context_length"), (int, float))]
+                if isinstance(p, dict) and p.get("status") in (None, "", "live")
+                and isinstance(p.get("context_length"), (int, float))
+                and not isinstance(p.get("context_length"), bool)
+                and math.isfinite(p.get("context_length"))]
         return int(max(lens)) if lens else None
-    return raw.get("context_length") or raw.get("context_window")
+    val = raw.get("context_length") or raw.get("context_window")
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, float):
+        return int(val) if math.isfinite(val) else None
+    return val
 
 
 EXPORTS = {

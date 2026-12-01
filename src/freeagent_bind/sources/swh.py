@@ -37,12 +37,16 @@ def kb_swh(query: str, limit: int = 5) -> dict:
             facts = [f"アーカイブ済み origin: {origin}"]
             if visit_types:
                 facts.append("取得方式 " + ", ".join(visit_types[:3]))
-            items.append({"title": origin, "url": origin, "summary": "／".join(facts),
+            browse_url = ("https://archive.softwareheritage.org/browse/origin/?origin_url="
+                          + urllib.parse.quote(origin, safe=""))
+            scheme = urllib.parse.urlsplit(origin).scheme.lower()
+            item_url = origin if scheme in ("http", "https") else browse_url
+            items.append({"title": origin, "url": item_url, "summary": "／".join(facts),
                           "identifier": origin, "kind": "software-origin",
                           "summary_kind": "structured_record",
                           "extra": {"visit_types": visit_types,
-                                    "browse_url": "https://archive.softwareheritage.org/browse/origin/"
-                                                  "?origin_url=" + urllib.parse.quote(origin, safe="")}})
+                                    "origin_url": origin,
+                                    "browse_url": browse_url}})
         return S._kb_generic_result("swh", items, attribution)
 
     return S._kb_new_cached(f"swh:{query}:{limit}", "swh", produce)

@@ -23,6 +23,10 @@ _ACTIVE_LOCK = threading.Lock()
 _ACTIVE_BUDGETS: dict = {}
 
 
+_PENDING_CANCELS: dict = {}
+_PENDING_CANCEL_TTL_S = 30.0
+
+
 def _active_key(msg_id):
     return (getattr(_REQ_LOCAL, "session", None), f"{type(msg_id).__name__}:{msg_id}")
 
@@ -30,8 +34,13 @@ def _active_key(msg_id):
 def _register_active(msg_id, deadline) -> None:
     if deadline is None or msg_id is None:
         return
+    key = _active_key(msg_id)
+    pending_at = None
     with _ACTIVE_LOCK:
-        _ACTIVE_BUDGETS.setdefault(_active_key(msg_id), set()).add(deadline)
+        pending_at = _PENDING_CANCELS.pop(key, None)
+        _ACTIVE_BUDGETS.setdefault(key, set()).add(deadline)
+    if pending_at is not None and time.monotonic() - pending_at <= _PENDING_CANCEL_TTL_S:
+        deadline.cancel()
 
 
 def _unregister_active(msg_id, deadline=None) -> None:
@@ -53,8 +62,19 @@ def cancel_request(msg_id) -> bool:
     """Cancel all active occurrences of this ID within the current transport session."""
     if msg_id is None:
         return False
+    key = _active_key(msg_id)
+    now = time.monotonic()
     with _ACTIVE_LOCK:
-        deadlines = _ACTIVE_BUDGETS.pop(_active_key(msg_id), ())
+        deadlines = _ACTIVE_BUDGETS.pop(key, ())
+        if not deadlines:
+            _PENDING_CANCELS[key] = now
+            if len(_PENDING_CANCELS) > 256:
+                expired = [k for k, ts in _PENDING_CANCELS.items() if now - ts > _PENDING_CANCEL_TTL_S]
+                for k in expired:
+                    _PENDING_CANCELS.pop(k, None)
+                if len(_PENDING_CANCELS) > 256:
+                    for k in list(_PENDING_CANCELS)[:64]:
+                        _PENDING_CANCELS.pop(k, None)
     for deadline in deadlines:
         deadline.cancel()
     return bool(deadlines)
@@ -120,6 +140,8 @@ def _run_fair(jobs, worker, workers, deadline, providers):
     except QueueFullError:
         return [{"error": "共有実行キューの上限に達したため実行しませんでした",
                  "dropped": True, "overloaded": True} for _ in jobs]
+    for future in batch.futures:
+        _track_parallel_future(future)
     out: list = [None] * len(jobs)
     futures = {future: i for i, future in enumerate(batch.futures)}
     collected = set()

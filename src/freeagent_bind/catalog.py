@@ -10,6 +10,7 @@ import os
 import re
 import threading
 import time
+import urllib.error
 
 from . import server as S  # noqa: E402
 
@@ -162,6 +163,12 @@ def _fetch_provider_catalog(provider: str, spec: dict) -> list[dict]:
                 "hf_id": S.as_str(raw.get("hugging_face_id")),
             })
         rows = _with_allowlisted_rows(provider, spec, rows)
+    except urllib.error.HTTPError as exc:
+        error = f"{type(exc).__name__}: {exc}"
+        try:
+            exc.close()
+        except Exception:
+            pass
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
     _models_store(provider, rows, error)
@@ -384,23 +391,27 @@ def hidden_providers() -> list[dict]:
 
 
 _HF_ID_CACHE: dict = {"key": None, "map": {}}
+_HF_ID_LOCK = threading.Lock()
 
 
 def _hf_id_index() -> dict[str, str]:
     """OpenRouter の `hugging_face_id` から「Hub 上の同じモデル」の索引を作る（一覧が替わったら作り直す）。"""
     with S._MODELS_LOCK:
-        rows = list((S._MODELS_CACHE.get("openrouter") or {}).get("rows") or [])
-    key = (id(rows), len(rows))
-    if _HF_ID_CACHE.get("key") == key and _HF_ID_CACHE.get("map"):
-        return _HF_ID_CACHE["map"]
+        entry = S._MODELS_CACHE.get("openrouter") or {}
+        rows = list(entry.get("rows") or [])
+        key = (entry.get("at"), len(rows))
+    with _HF_ID_LOCK:
+        if _HF_ID_CACHE.get("key") == key and _HF_ID_CACHE.get("map"):
+            return _HF_ID_CACHE["map"]
     index: dict[str, str] = {}
     for row in rows:
         hub = S.as_str(row.get("hf_id"))
         model = S.as_str(row.get("id"))
         if hub and model:
             index[model.casefold()] = hub.casefold()
-    _HF_ID_CACHE["key"] = key
-    _HF_ID_CACHE["map"] = index
+    with _HF_ID_LOCK:
+        _HF_ID_CACHE["key"] = key
+        _HF_ID_CACHE["map"] = index
     return index
 
 

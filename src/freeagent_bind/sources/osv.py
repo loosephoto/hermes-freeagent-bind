@@ -17,6 +17,25 @@ _OSV_ID_PATTERNS = (
     re.compile(r"^[A-Z]{2,12}-\d{4}-\d{2,6}$"),
     re.compile(r"^[A-Z]{2,12}-\d{3,6}$"),
 )
+_OSV_EMBEDDED_ID = re.compile(r"\b(CVE-\d{4}-\d{4,7}|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4})\b", re.I)
+
+
+def _osv_extract_vuln_id(query: str) -> str:
+    """CVE / GHSA / OSV ID を抽出し、API 向けの正規表記に揃える。"""
+    stripped = query.strip()
+    if any(pattern.match(stripped) for pattern in _OSV_ID_PATTERNS):
+        if stripped.upper().startswith("CVE-"):
+            return stripped.upper()
+        if stripped.upper().startswith("GHSA-"):
+            return "GHSA-" + stripped[5:].lower()
+        return stripped
+    m = _OSV_EMBEDDED_ID.search(stripped)
+    if m:
+        vid = m.group(1)
+        if vid.upper().startswith("CVE-"):
+            return vid.upper()
+        return "GHSA-" + vid[5:].lower()
+    return ""
 
 
 def _osv_ecosystem(name: str) -> str:
@@ -64,16 +83,17 @@ def _osv_item(row: dict) -> dict | None:
 
 def kb_osv(query: str, limit: int = 5) -> dict:
     """OSV.dev の既知脆弱性。パッケージ名（生態系を自動照合）か脆弱性ID（CVE-/GHSA-/PYSEC- 等）。"""
-    query = S.as_str(query)
+    query = S.as_str(query).strip()
     limit = S.as_int(limit, 5, 1, 20)
     if not query:
         return {"source": "osv", "error": "query は必須です"}
     attribution = "データ提供: OSV.dev（OpenSSF OSV スキーマの集約） https://osv.dev/"
 
     def produce() -> dict:
-        if any(pattern.match(query) for pattern in _OSV_ID_PATTERNS):
+        vuln_id = _osv_extract_vuln_id(query)
+        if vuln_id:
             data, err = S._kb_new_json("https://api.osv.dev/v1/vulns/"
-                                     + urllib.parse.quote(query, safe=""), 0.5,
+                                     + urllib.parse.quote(vuln_id, safe=""), 0.5,
                                      budget_key="api.osv.dev/v1/vulns")
             if err:
                 return {"source": "osv", "error": err}

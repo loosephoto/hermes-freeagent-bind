@@ -290,18 +290,24 @@ def _kb_cached(key: str, producer):
                         _KB_CACHE.pop(old, None)
         return copy.deepcopy(value)
     finally:
-        with _KB_CACHE_LOCK:
-            _KB_INFLIGHT.pop(key, None)
-            event.set()
+        if owner:
+            with _KB_CACHE_LOCK:
+                if _KB_INFLIGHT.get(key) is event:
+                    _KB_INFLIGHT.pop(key, None)
+                event.set()
 
 
 def _plain_text(text: str, limit: int = 600) -> str:
     """マークアップ（JATS/HTML）と余分な空白を落として本文だけにする。
 
     Crossref の abstract は `<jats:p>…</jats:p>` 形式で返るため、そのまま注入すると
-    タグが本文を占めてサブLLMが読めない。
+    タグが本文を占めてサブLLMが読めない。`<script>`/`<style>` 中身除去と HTML エンティティ復号も行う。
     """
-    return S.truncate(" ".join(re.sub(r"<[^>]+>", " ", text or "").split()), limit)
+    import html as _html
+    raw = text or ""
+    raw = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", raw, flags=re.I | re.S)
+    stripped = re.sub(r"<[^>]+>", " ", raw)
+    return S.truncate(" ".join(_html.unescape(stripped).split()), limit)
 
 
 def _cite(source: str, title: str, url: str, **extra) -> dict:
@@ -542,10 +548,11 @@ def kb_json_keepalive(url: str, *, timeout: float | None = None) -> tuple[dict |
             _ka_close(conn)
         status = int(resp.status)
         if status == 429 and attempt < S._KB_HTTP_429_RETRIES + 1:
-            # `kb_http` と同じ扱い: 429 は**再試行**で直る（遮断しない）。
-            wait_s = min(S._parse_retry_after(retry_after, None), S._KB_HTTP_429_MAX_WAIT_S)
-            if wait_s > 0 and time.monotonic() + wait_s < end:
-                time.sleep(wait_s)
+            # `kb_http` と同じ扱い: `Retry-After` があるときだけ待機し、無い 429 は即再試行する。
+            if retry_after:
+                wait_s = min(S._parse_retry_after(retry_after, None), S._KB_HTTP_429_MAX_WAIT_S)
+                if wait_s > 0 and time.monotonic() + wait_s < end:
+                    time.sleep(wait_s)
             continue
         if status in (403, 429, 503):
             _kb_block(host, S._parse_retry_after(retry_after, None) if status == 429 else _KB_BLOCK_S)
@@ -657,7 +664,7 @@ SOURCE_ROUTING_META: dict[str, dict] = {
     "doaj":        {"host": "doaj.org"},
     "npm":         {"host": "registry.npmjs.org"},
     "crates":      {"host": "crates.io"},
-    "cinii":       {"host": "cir.nii.ac.jp", "gate_env": "FREEAGENT_CINII_APPID"},
+    "cinii":       {"host": "cir.nii.ac.jp", "gate_env": "FREEAGENT_CINII_APPID", "evidence_capable": False},
     "osv":         {"host": "api.osv.dev"},
     "ietf":        {"host": "datatracker.ietf.org"},
     "inspirehep":  {"host": "inspirehep.net"},
@@ -666,56 +673,59 @@ SOURCE_ROUTING_META: dict[str, dict] = {
     "hn":          {"host": "hn.algolia.com"},
     "swh":         {"host": "archive.softwareheritage.org"},
     "librariesio": {"host": "libraries.io", "gate_env": "FREEAGENT_LIBRARIESIO_KEY"},
-    "ia":          {"host": "archive.org", "en_only": True},
+    "ia":          {"host": "archive.org", "en_only": True, "cjk_rejected": True},
     "qiita":       {"host": "qiita.com", "token_preferred_env": "FREEAGENT_QIITA_TOKEN"},
     "openreview":  {"host": "api2.openreview.net", "en_only": True},
     "mdn":         {"host": "developer.mozilla.org"},
     "devdocs":     {"host": "devdocs.io", "evidence_capable": False},
     "nvd":         {"host": "services.nvd.nist.gov", "en_only": True},
-    "terraform":   {"host": "registry.terraform.io"},
+    "terraform":   {"host": "registry.terraform.io", "en_only": True},
     "zbmath":      {"host": "api.zbmath.org", "en_only": True, "gate_env": "FREEAGENT_ZBMATH_ACK",
                     "gate_bool": True, "evidence_capable": False},
 }
 
 
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
-_ASCII_WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{1,}")
+# 数字列だけの "2024" 等を英語語彙と見なさないよう、英字を最低 1 文字含むトークンだけを数える。
+_ASCII_WORD_RE = re.compile(r"(?=[A-Za-z0-9._-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9._-]*")
+_AB = r"(?<![A-Za-z0-9_])"
+_AE = r"(?![A-Za-z0-9_])"
 
 _SOURCE_ID_RULES: tuple[tuple[re.Pattern, str, tuple[str, ...]], ...] = (
-    (re.compile(r"\b(?:CVE-\d{4}-\d{4,}|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4})\b", re.I),
+    (re.compile(_AB + r"(?:CVE-\d{4}-\d{4,}|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4})" + _AE, re.I),
      "脆弱性 ID（CVE/GHSA）に一致", ("osv", "nvd", "github")),
-    (re.compile(r"\b(?:RFC\s*\d{3,5}|draft-[a-z0-9-]+)\b", re.I),
+    (re.compile(_AB + r"(?:RFC\s*\d{3,5}|draft-[a-z0-9-]+)" + _AE, re.I),
      "RFC / Internet-Draft に一致", ("ietf", "wikipedia")),
-    (re.compile(r"\b(?:arXiv:\s*\d{4}\.\d{4,5}|10\.\d{4,9}/\S+)\b", re.I),
+    (re.compile(_AB + r"(?:arXiv:\s*\d{4}\.\d{4,5}|10\.\d{4,9}/\S+)" + _AE, re.I),
      "論文 ID（arXiv/DOI）に一致", ("arxiv", "crossref", "openalex")),
-    (re.compile(r"\bA\d{6}\b"),
+    (re.compile(_AB + r"A\d{6}" + _AE),
      "OEIS 数列 ID に一致", ("oeis", "wikipedia")),
 )
 
 _SOURCE_DOMAIN_RULES: tuple[tuple[re.Pattern, str, tuple[str, ...]], ...] = (
-    (re.compile(r"\b(?:vulnerabilit(?:y|ies)|cve|ghsa|cvss|exploit|advisory|cwe-\d+)\b|脆弱性|セキュリティ勧告", re.I),
+    (re.compile(_AB + r"(?:vulnerabilit(?:y|ies)|cve|ghsa|cvss|exploit|advisory|cwe-\d+)" + _AE + r"|脆弱性|セキュリティ勧告", re.I),
      "脆弱性・セキュリティ領域", ("osv", "nvd", "github")),
-    (re.compile(r"\b(?:css|html5?|dom|web\s*api|popover|anchor\s+positioning|view\s+transition|aria|wcag|fetch\s+api|service\s+worker|webassembly|wasm|mdn|ecmascript)\b", re.I),
+    (re.compile(_AB + r"(?:css|html5?|dom|web\s*api|popover|anchor\s+positioning|view\s+transition|aria|wcag|fetch\s+api|service\s+worker|webassembly|wasm|mdn|ecmascript)" + _AE, re.I),
      "Web 標準・フロントエンド領域", ("mdn", "github", "wikipedia")),
-    (re.compile(r"\b(?:npm|package\.json|node_modules|npmjs)\b", re.I),
+    (re.compile(_AB + r"(?:npm|package\.json|node_modules|npmjs)" + _AE, re.I),
      "npm パッケージ領域", ("npm", "github", "librariesio")),
-    (re.compile(r"\b(?:crates?\.io|cargo\.toml|rust\s+crate|\bcrate)\b", re.I),
+    (re.compile(_AB + r"(?:crates?\.io|cargo\.toml|rust\s+crates?|crates?)" + _AE, re.I),
      "Rust / crates.io 領域", ("crates", "github", "librariesio")),
-    (re.compile(r"\b(?:terraform|opentofu|hcl\s+module|terraform\s+provider)\b", re.I),
+    (re.compile(_AB + r"(?:terraform|opentofu|hcl\s+module|terraform\s+provider)" + _AE, re.I),
      "Terraform モジュール領域", ("terraform", "github")),
-    (re.compile(r"\b(?:huggingface|hf\s*hub|lora|gguf|openreview|iclr|neurips|icml|llm|transformer|diffusion)\b", re.I),
+    (re.compile(_AB + r"(?:huggingface|hf\s*hub|lora|gguf|openreview|iclr|neurips|icml|llm|transformer|diffusion)" + _AE, re.I),
      "ML モデル・機械学習会議領域", ("hfhub", "arxiv", "openreview", "github")),
-    (re.compile(r"\b(?:oeis|integer\s+sequence|fibonacci|prime\s+number|catalan\s+number|collatz)\b|数列|素数列", re.I),
+    (re.compile(_AB + r"(?:oeis|integer\s+sequence|fibonacci|prime\s+number|catalan\s+number|collatz)" + _AE + r"|数列|素数列", re.I),
      "整数列・OEIS 領域", ("oeis", "arxiv", "wikipedia")),
-    (re.compile(r"\b(?:zbmath|theorem|conjecture|hypothesis|topology|harmonic\s+analysis|graph\s+theory|manifold|number\s+theory)\b|定理|予想|位相幾何", re.I),
+    (re.compile(_AB + r"(?:zbmath|theorem|conjecture|hypothesis|topology|harmonic\s+analysis|graph\s+theory|manifold|number\s+theory)" + _AE + r"|定理|予想|位相幾何", re.I),
      "数学・定理領域", ("arxiv", "crossref", "openalex", "zbmath", "wikipedia")),
-    (re.compile(r"\b(?:hep-(?:th|ph|ex|lat)|quantum(?:\s+(?:field|simulation|comput\w*|algorithm|gravity|entanglement))?|lagrangian|dark\s+matter|dark\s+energy|birefringence|pulsar|astrophysic\w*|cosmolog\w*|superconduct\w*|ising\s+(?:model|field)|particle\s+(?:physics|collision)|neutrino|gravitational\s+wave)\b|素粒子|量子|暗黒物質|宇宙物理|超伝導", re.I),
+    (re.compile(_AB + r"(?:hep-(?:th|ph|ex|lat)|quantum(?:\s+(?:field|simulation|comput\w*|algorithm|gravity|entanglement))?|lagrangian|dark\s+matter|dark\s+energy|birefringence|pulsar|astrophysic\w*|cosmolog\w*|superconduct\w*|ising\s+(?:model|field)|particle\s+(?:physics|collision)|neutrino|gravitational\s+wave)" + _AE + r"|素粒子|量子|暗黒物質|宇宙物理|超伝導", re.I),
      "物理・宇宙物理・量子領域", ("inspirehep", "arxiv", "openalex", "wikipedia")),
-    (re.compile(r"\b(?:hacker\s*news|qiita|show\s+hn|ask\s+hn|discussion|opinion)\b|議論|評判|技術記事", re.I),
+    (re.compile(_AB + r"(?:hacker\s*news|qiita|show\s+hn|ask\s+hn|discussion|opinion)" + _AE + r"|議論|評判|技術記事", re.I),
      "技術議論・実務記事領域", ("hn", "qiita", "github")),
-    (re.compile(r"\b(?:internet\s+archive|fortran|cobol|pdp-\d+|manual|19[6789]\d)\b|歴史|アーカイブ", re.I),
+    (re.compile(_AB + r"(?:internet\s+archive|fortran|cobol|pdp-\d+|(?:historical|user|reference)\s+manual|19[6789]\d\s*(?:manual|archive|computing))" + _AE + r"|歴史資料|アーカイブ", re.I),
      "歴史資料・アーカイブ領域", ("ia", "wikipedia")),
-    (re.compile(r"\b(?:paper|preprint|survey|citation|doi|peer\s*review|journal)\b|論文|査読|研究", re.I),
+    (re.compile(_AB + r"(?:paper|preprint|survey|citation|doi|peer\s*review|journal)" + _AE + r"|論文|査読|研究", re.I),
      "学術論文領域", ("arxiv", "crossref", "openalex", "cinii", "doaj", "wikipedia")),
 )
 
@@ -725,7 +735,8 @@ def source_routing_enabled() -> bool:
     return (os.environ.get(SOURCE_ROUTING_ENV) or "off").strip().lower() in ("auto", "on", "1", "true")
 
 
-def _source_skip_reason(src: str, *, has_cjk_only: bool, need_evidence: bool) -> str | None:
+def _source_skip_reason(src: str, *, has_cjk_only: bool, has_cjk: bool, need_evidence: bool,
+                        wiki_lang: str = "en") -> str | None:
     """自動選定時にそのソースを外すべき理由を返す（使えるなら None）。"""
     meta = SOURCE_ROUTING_META.get(src) or {}
     gate_env = meta.get("gate_env")
@@ -738,11 +749,13 @@ def _source_skip_reason(src: str, *, has_cjk_only: bool, need_evidence: bool) ->
     tok_env = meta.get("token_preferred_env")
     if tok_env and not (os.environ.get(tok_env) or "").strip():
         return f"未認証レート制限のため除外({tok_env}未設定)"
+    if meta.get("cjk_rejected") and has_cjk:
+        return "CJKを含むクエリは非対応"
     if meta.get("en_only") and has_cjk_only:
         return "英語クエリ必須"
     if need_evidence and meta.get("evidence_capable") is False:
         return "metadata_onlyのため根拠向きではない"
-    host = meta.get("host")
+    host = f"{wiki_lang}.wikipedia.org" if src == "wikipedia" else meta.get("host")
     if host and _kb_is_blocked(host):
         return f"ホスト一時遮断中({host})"
     return None
@@ -757,7 +770,9 @@ def route_sources(query: str, *, need_evidence: bool = False,
     """
     text = S.as_str(query)
     cap = S.as_int(max_sources, SOURCE_ROUTING_MAX, 1, 12)
-    has_cjk_only = bool(_CJK_RE.search(text)) and not bool(_ASCII_WORD_RE.search(text))
+    has_cjk = bool(_CJK_RE.search(text))
+    has_cjk_only = has_cjk and not bool(_ASCII_WORD_RE.search(text))
+    wiki_lang = "ja" if has_cjk else "en"
     candidates: list[tuple[str, str]] = []
     for pattern, label, srcs in _SOURCE_ID_RULES:
         if pattern.search(text):
@@ -776,7 +791,8 @@ def route_sources(query: str, *, need_evidence: bool = False,
         if src in seen or src not in S.KB_BACKENDS:
             continue
         seen.add(src)
-        skip = _source_skip_reason(src, has_cjk_only=has_cjk_only, need_evidence=need_evidence)
+        skip = _source_skip_reason(src, has_cjk_only=has_cjk_only, has_cjk=has_cjk,
+                                   need_evidence=need_evidence, wiki_lang=wiki_lang)
         if skip:
             skipped[src] = skip
             continue
@@ -790,7 +806,8 @@ def route_sources(query: str, *, need_evidence: bool = False,
         fallback_default = True
         defaults = [s for s in DEFAULT_SOURCES if s in S.KB_BACKENDS]
         for src in defaults:
-            skip = _source_skip_reason(src, has_cjk_only=has_cjk_only, need_evidence=need_evidence)
+            skip = _source_skip_reason(src, has_cjk_only=has_cjk_only, has_cjk=has_cjk,
+                                       need_evidence=need_evidence, wiki_lang=wiki_lang)
             if skip:
                 skipped[src] = skip
                 continue
@@ -801,16 +818,18 @@ def route_sources(query: str, *, need_evidence: bool = False,
             for src in picked:
                 reasons[src] = "既定フォールバック"
 
+    final_picked = picked[:cap]
+    final_reasons = {s: reasons[s] for s in final_picked if s in reasons}
     return {
-        "sources": picked[:cap],
-        "reasons": reasons,
+        "sources": final_picked,
+        "reasons": final_reasons,
         "skipped": skipped,
         "fallback_default": fallback_default,
     }
 
 
 def knowledge_lookup(query: str, sources: list[str] | None = None, *, limit: int = 3,
-                     lang: str = "ja", kind: str = "repo", max_workers: int | None = None,
+                     lang: str = "", kind: str = "repo", max_workers: int | None = None,
                      deadline: float | None = None, datacite_kind: str = "all", fallback: bool = False,
                      need_evidence: bool = False, doc: str = "") -> dict:
     """指定ソースを**並列に**引いて、出典つきでまとめる。LLM を使わないので幻覚が入らない。
@@ -1006,9 +1025,22 @@ def _kb_rate_acquire(host: str, interval: float) -> float:
 
 
 def _kb_rate_reserve(host: str, interval: float, at: float) -> None:
-    """指定時刻から叩けるよう枠を予約する（**待ってから叩く**ために使う）。"""
+    """指定時刻から interval 秒後まで次の実行時刻を予約する（**待ってから叩く**ために使う）。"""
     with _KB_RATE_LOCK:
-        _KB_RATE_NEXT[host] = max(_KB_RATE_NEXT.get(host, 0.0), at)
+        _KB_RATE_NEXT[host] = max(_KB_RATE_NEXT.get(host, 0.0), at) + max(0.0, interval)
+
+
+def _kb_rate_reserve_slot(host: str, interval: float, fallback_wait: float, max_wait: float) -> float | None:
+    """待機して実行するスレッド向けに次の送信時刻をロック内で予約し、実待機秒を返す。"""
+    with _KB_RATE_LOCK:
+        now = time.monotonic()
+        next_at = _KB_RATE_NEXT.get(host, 0.0)
+        target = max(now + (fallback_wait if next_at <= now else 0.0), next_at)
+        actual_wait = max(0.0, target - now)
+        if actual_wait > max_wait:
+            return None
+        _KB_RATE_NEXT[host] = target + max(0.0, interval)
+        return actual_wait
 
 
 def _kb_fetch_json(url: str, payload: dict | None,
@@ -1047,13 +1079,15 @@ def _kb_new_json(url: str, interval: float, payload: dict | None = None,
     if wait:
         deadline_at = S._kb_deadline_at()
         left = (deadline_at - time.monotonic()) if deadline_at is not None else 0.0
+        max_wait = min(_KB_RATE_WAIT_MAX_S, max(0.0, left - _KB_RATE_WAIT_MARGIN_S))
         can_wait = (wait <= _KB_RATE_WAIT_MAX_S
                     and deadline_at is not None
                     and wait + _KB_RATE_WAIT_MARGIN_S <= left)
         if can_wait:
-            time.sleep(wait)
-            _kb_rate_reserve(key, interval, time.monotonic())
-            return _kb_fetch_json(url, payload, extra_headers)
+            actual_wait = _kb_rate_reserve_slot(key, interval, wait, max_wait)
+            if actual_wait is not None:
+                time.sleep(actual_wait)
+                return _kb_fetch_json(url, payload, extra_headers)
         return None, (f"HTTP 429: ローカルのアクセス間隔制御（あと {wait:.1f} 秒）。"
                       "同一ホストの枠を共有します")
     return _kb_fetch_json(url, payload, extra_headers)
@@ -1203,6 +1237,12 @@ def _html_to_markdown(value, limit: int = 600) -> str:
     _SKIP = ("script", "style", "template", "noscript", "head")
     _BLOCKS = ("p", "div", "br", "tr", "section", "article", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6")
 
+    def _pop_hidden(hidden: list[str], tag_name: str) -> list[str]:
+        for idx in range(len(hidden) - 1, -1, -1):
+            if hidden[idx] == tag_name:
+                return hidden[:idx]
+        return hidden
+
     class MdReader(HTMLParser):
         def __init__(self):
             super().__init__(convert_charrefs=True)
@@ -1220,7 +1260,8 @@ def _html_to_markdown(value, limit: int = 600) -> str:
                 return
             if t == "pre":
                 self.in_pre += 1
-                self.parts.append("\n")
+                if not self.parts or self.parts[-1] != "\n- ":
+                    self.parts.append("\n")
             elif t == "code":
                 self.in_code += 1
                 if not self.in_pre:
@@ -1228,14 +1269,14 @@ def _html_to_markdown(value, limit: int = 600) -> str:
             elif t == "li":
                 self.parts.append("\n- ")
             elif t in _BLOCKS:
-                self.parts.append("\n")
-            elif t != "img":
-                self.parts.append(" ")
+                # `<li><p>...</p></li>` で孤立 `-` 行にならないよう直前がリスト行頭なら改行を足さない。
+                if not self.parts or self.parts[-1] != "\n- ":
+                    self.parts.append("\n")
 
         def handle_endtag(self, tag):
             t = tag.lower()
             if t in self.hidden:
-                self.hidden = self.hidden[:self.hidden.index(t)]
+                self.hidden = _pop_hidden(self.hidden, t)
                 return
             if self.hidden:
                 return
@@ -1251,6 +1292,8 @@ def _html_to_markdown(value, limit: int = 600) -> str:
 
         def handle_data(self, data):
             if not self.hidden:
+                if self.in_code and not self.in_pre and "\n" in data:
+                    data = " ".join(data.splitlines())
                 self.parts.append(data)
 
     reader = MdReader()
@@ -1262,16 +1305,18 @@ def _html_to_markdown(value, limit: int = 600) -> str:
         cleaned = " ".join(ln.split())
         if cleaned:
             lines.append(cleaned)
-    return S.truncate("\n".join(lines), limit)
+    joined = "\n".join(lines)
+    return S.truncate(joined, limit) if limit > 0 else joined
 
 
 def _open_metadata_text(value, limit: int = 600, *, markdown: bool = False) -> str:
     """非本文HTMLとメールを除外する。除外だけの値は空で返す。`markdown=True` で軽量 Markdown 構造を保持。"""
     if markdown:
-        text = _html_to_markdown(value, limit=max(limit * 2, 1200))
+        # 規約 29: 切り詰め前に全文を検査し、後半にあるメールや未対応の @ を見逃さない。
+        text = _html_to_markdown(value, limit=0)
         lines = []
         for ln in text.splitlines():
-            cleaned = re.sub(r'(?:"[^"]*"|[^ @<>]+) *@ *[^ <>]+', " ", ln)
+            cleaned = re.sub(r'(?:"[^"]*"|[^ @<>`\n]+) *@ *[^ <>`\n]+', " ", ln)
             if "@" in cleaned:
                 return ""
             cleaned = " ".join(cleaned.split())
@@ -1284,13 +1329,18 @@ def _open_metadata_text(value, limit: int = 600, *, markdown: bool = False) -> s
             super().__init__(convert_charrefs=True)
             self.parts, self.hidden = [], []
         def handle_starttag(self, tag, attrs):
-            if tag in ("script", "style", "template", "noscript", "head"):
-                self.hidden.append(tag)
+            t = tag.lower()
+            if t in ("script", "style", "template", "noscript", "head"):
+                self.hidden.append(t)
             elif not self.hidden:
                 self.parts.append(" ")
         def handle_endtag(self, tag):
-            if tag in self.hidden:
-                self.hidden = self.hidden[:self.hidden.index(tag)]
+            t = tag.lower()
+            if t in self.hidden:
+                for idx in range(len(self.hidden) - 1, -1, -1):
+                    if self.hidden[idx] == t:
+                        self.hidden = self.hidden[:idx]
+                        break
             elif not self.hidden:
                 self.parts.append(" ")
         def handle_data(self, data):

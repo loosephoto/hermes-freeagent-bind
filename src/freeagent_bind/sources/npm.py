@@ -30,7 +30,7 @@ def kb_npm(query: str, limit: int = 5) -> dict:
             if not name:
                 continue
             links = S._kb_object(pkg.get("links"), "links")
-            link = S.as_str(links.get("npm")) or "https://www.npmjs.com/package/" + urllib.parse.quote(name, safe="")
+            link = S.as_str(links.get("npm")) or "https://www.npmjs.com/package/" + urllib.parse.quote(name, safe="/@")
             summary = S._plain_text(S.as_str(pkg.get("description")), 400)
             keywords = [S.as_str(k) for k in S._kb_array(pkg.get("keywords"), "keywords") if S.as_str(k)]
             items.append({"title": name, "url": link, "version": S.as_str(pkg.get("version")),

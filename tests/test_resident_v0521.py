@@ -471,7 +471,8 @@ class LinuxStaleNoteTest(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="fa-linux-v0521-")
         self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
         cfg = RES.build_config(os.path.join(tmp, "home"), os.path.join(tmp, "repo"),
-                               "127.0.0.1", 8790, platform_name="linux", with_proxy=False)
+                               "127.0.0.1", 8790, platform_name="linux",
+                               startup_dir=os.path.join(tmp, "systemd"), with_proxy=False)
         unit_path = cfg["paths"]["unit"]
         os.makedirs(os.path.dirname(unit_path), exist_ok=True)
         with open(unit_path, "w", encoding="utf-8") as fh:

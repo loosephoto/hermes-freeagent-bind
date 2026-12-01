@@ -31,6 +31,25 @@ def _kb_auto_lang(query: str, lang: str = "") -> str:
     return "ja" if _CJK_RE.search(S.as_str(query)) else "en"
 
 
+# 既知の軽量 HTML タグ（モックデータ等で混入する <p>...</p> 等）だけを除去し、
+# explaintext=1 中の `std::vector<int>` や `<script>` の解説本文は消さない。
+_WIKI_HTML_TAG_RE = re.compile(
+    r"</?(?:p|div|br|b|i|em|strong|span|a|ul|ol|li|h[1-6]|code|pre|sub|sup)\b[^>]*>",
+    re.I,
+)
+
+
+def _wiki_clean_extract(extract: str, limit: int = 1200) -> str:
+    """`explaintext=1` のプレーンテキストを段落区切りを保って整える（HTMLParser に通さない）。"""
+    text = _WIKI_HTML_TAG_RE.sub(" ", S.as_str(extract))
+    lines = []
+    for ln in text.splitlines():
+        cleaned = " ".join(ln.split())
+        if cleaned:
+            lines.append(cleaned)
+    return S.truncate("\n".join(lines), limit)
+
+
 def _wiki_exact_hit(data) -> dict | None:
     """`titles=` の応答から「存在し、中身のある」1 件を返す（無ければ None）。
 
@@ -48,7 +67,7 @@ def _wiki_exact_hit(data) -> dict | None:
             continue
         title = S.as_str(page.get("title"))
         extract = S.as_str(page.get("extract"))
-        if title and S._html_to_markdown(extract, limit=1200).strip():
+        if title and _wiki_clean_extract(extract, limit=1200).strip():
             return {"title": title, "extract": extract}
     return None
 
@@ -65,9 +84,9 @@ def kb_wikipedia(query: str, lang: str = "", limit: int = 3) -> dict:
         return {"source": "wikipedia", "lang": lang, "items": [], "citations": [],
                 "error": "lang は有効な Wikipedia 言語コードで指定してください"}
     limit = S.as_int(limit, 3, 1, 8)
-    # 検索演算子・引用符を含む問いはタイトルではない（`intitle:` 等をタイトルとして引くと無関係な記事に当たる）。
+    # 検索演算子・引用符・複数タイトル区切りを含む問いはタイトルではない（`intitle:` 等をタイトルとして引くと無関係な記事に当たる）。
     # 長すぎる問いもタイトルではない。このときは lookup を投げず、リクエストを増やさない。
-    exact_lookup = bool(query) and len(query) <= 80 and not re.search(r'["~:]', query)
+    exact_lookup = bool(query) and len(query) <= 80 and not re.search(r'["~:|]', query)
 
     def produce() -> dict:
         base = f"https://{lang}.wikipedia.org"
@@ -97,14 +116,14 @@ def kb_wikipedia(query: str, lang: str = "", limit: int = 3) -> dict:
         search, exact = S.run_parallel([search_request, exact_request], lambda job: job())
         if not isinstance(search, dict):
             search = {"data": None, "error": "検索の実行に失敗しました"}
-        if search.get("error") and not search.get("data"):
+        promo = _wiki_exact_hit(exact.get("data") if isinstance(exact, dict) else None)
+        if search.get("error") and not search.get("data") and not promo:
             return {"source": "wikipedia", "error": search["error"]}
         data = search.get("data")
         pages = ((data or {}).get("query") or {}).get("pages") or {}
         hits = sorted((page for page in pages.values() if isinstance(page, dict)),
                       key=lambda page: S.as_int(page.get("index"), 999999, 0, 999999))
         # 完全一致を先頭へ（検索側にも同じタイトルがあれば重複を落とす）。失敗しても検索結果は変えない。
-        promo = _wiki_exact_hit(exact.get("data") if isinstance(exact, dict) else None)
         if promo:
             hits = [{"title": promo["title"], "extract": promo["extract"]}] + [
                 hit for hit in hits if S.as_str(hit.get("title")) != promo["title"]]
@@ -114,11 +133,11 @@ def kb_wikipedia(query: str, lang: str = "", limit: int = 3) -> dict:
             if not title:
                 continue
             page_url = f"{base}/wiki/{urllib.parse.quote(title.replace(' ', '_'))}"
-            summary = S._html_to_markdown(S.as_str(hit.get("extract")), limit=1200)
+            summary = _wiki_clean_extract(S.as_str(hit.get("extract")), limit=1200)
             items.append({"title": title, "url": page_url, "summary": S.truncate(summary, 1200),
                           "snippet": S.truncate(summary, 300)})
             cites.append(S._cite("wikipedia", title, page_url, lang=lang,
-                               summary=S._plain_text(summary, 600)))
+                               summary=S.truncate(summary, 600)))
         return {"source": "wikipedia", "lang": lang, "items": items, "citations": cites,
                 "error": "" if items else "該当なし"}
 

@@ -35,7 +35,8 @@ def kb_ietf(query: str, limit: int = 5) -> dict:
         # RFC 番号（"RFC 9110" / "rfc9110" / "9110"）と Internet-Draft 名は name で直引きできる
         # （実測 2026-10-05: name=rfc9110 が HTTP Semantics を返す）。
         stripped = query.strip()
-        number = re.fullmatch(r"(?:rfc[\s-]*)?(\d{3,5})", stripped, re.I)
+        number = (re.fullmatch(r"(?:rfc[\s-]*)?(\d{3,5})", stripped, re.I)
+                  or re.search(r"\brfc[\s-]*(\d{3,5})\b", stripped, re.I))
         if number:
             params = {"format": "json", "limit": limit, "name": f"rfc{number.group(1)}"}
         elif re.fullmatch(r"draft-[a-z0-9-]+", stripped, re.I):

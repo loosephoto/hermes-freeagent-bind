@@ -69,18 +69,26 @@ def extract_object(text: str | None) -> dict:
 
     コードフェンス・前置き・末尾の補足に `{` `}` が混ざっても、**各 `{` から順に** `raw_decode` を
     試す。配列や文字列だけの JSON は dict ではないので飛ばして次の `{` を探す。
+    先頭に空 `{}` がある場合は後続の非空 dict を優先し、試行回数に上限を設けて O(N^2) を防ぐ。
     """
-    source = text or ""
+    if not isinstance(text, str) or "{" not in text:
+        return {}
+    source = text
     pos = source.find("{")
-    while pos != -1:
+    empty_seen = False
+    attempts = 0
+    while pos != -1 and attempts < 64:
+        attempts += 1
         try:
             obj, _end = _DECODER.raw_decode(source, pos)
         except (ValueError, RecursionError):
             obj = None
         if isinstance(obj, dict):
-            return obj
+            if obj:
+                return obj
+            empty_seen = True
         pos = source.find("{", pos + 1)
-    return {}
+    return {} if empty_seen else {}
 
 
 def loads_safe(raw: str | bytes | None, default: Any = None) -> Any:

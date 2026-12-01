@@ -250,8 +250,13 @@ def _quota_row(provider: str, now: float) -> dict:
             raise QuotaExhaustedError("クォータの日次集計が不正です。送信を中止しました")
     if "minute_events" not in row:
         start = S.as_float(row.get("min_start"), 0.0)
-        req = int(row.get("min_req") or 0)
-        tok = int(row.get("min_tok") or 0)
+        raw_req = row.get("min_req")
+        raw_tok = row.get("min_tok")
+        for val in (raw_req, raw_tok):
+            if val is not None and (isinstance(val, bool) or not isinstance(val, int) or val < 0):
+                raise QuotaExhaustedError("クォータの分次集計が不正です。送信を中止しました")
+        req = raw_req or 0
+        tok = raw_tok or 0
         # Legacy fixed-window counts have no individual timestamps. Charge them
         # at the latest possible time, never earlier than the original events.
         row["minute_events"] = [[start + _QUOTA_MINUTE_S, req, tok]] if req or tok else []
@@ -473,6 +478,8 @@ def quota_reset() -> None:
     """テスト用。学習した使用量を初期化する。"""
     with _QUOTA_LOCK:
         _QUOTA.clear()
+        S._QUOTA_LOADED = False
+        S._QUOTA_MTIME = None
 
 
 def _quota_report_after_answers(refs: list[str]) -> dict:

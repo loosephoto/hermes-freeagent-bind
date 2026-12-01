@@ -1464,6 +1464,10 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         sys.stderr.write("[install_resident] %s\n" % exc)
         return 2
+    for flag, val in (("--port", args.port), ("--proxy-port", args.proxy_port)):
+        if not (1 <= val <= 65535):
+            sys.stderr.write("[install_resident] %s は 1〜65535 の整数にしてください: %s\n" % (flag, val))
+            return 2
 
     hermes_home = args.hermes_home or hermes_home_default(target)
     cfg = build_config(
@@ -1499,9 +1503,8 @@ def main(argv: list[str] | None = None) -> int:
         if cfg["platform"] != "windows" and _log_dir:
             print("[%s] %s (dir・常駐機構が起動前に開く)" % (
                 "exists" if os.path.isdir(_log_dir) else "new", _log_dir))
-        if not args.write:
-            print("\n(表示のみ。--write で生成します)")
-            return 0
+        print("\n(表示のみ。--write で生成します)")
+        return 0
 
     if args.write:
         for line in ensure_runtime_dirs(cfg):
@@ -1512,7 +1515,7 @@ def main(argv: list[str] | None = None) -> int:
         if os.path.exists(_env_path):
             print("skipped (exists): %s" % _env_path)
         else:
-            os.makedirs(os.path.dirname(_env_path), exist_ok=True)
+            os.makedirs(os.path.dirname(_env_path) or ".", exist_ok=True)
             with open(_env_path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(render_service_env(cfg))
             print("wrote: %s" % _env_path)

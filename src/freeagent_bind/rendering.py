@@ -17,9 +17,22 @@ def _content_is_markdown() -> bool:
 
 
 def _md_escape_cell(value) -> str:
-    """Markdown テーブルセル内の改行・パイプをエスケープして表崩れを防ぐ。"""
+    """Markdown テーブルセル内の改行・バックスラッシュ・パイプをエスケープして表崩れを防ぐ。"""
     text = " ".join(str(value if value is not None else "").split())
-    return text.replace("|", "\\|")
+    return text.replace("\\", "\\\\").replace("|", "\\|")
+
+
+def _md_line(value) -> str:
+    """複数行テキストを単一行のプレーン表現へ整形する（見出し・箇条書き崩れ防止）。"""
+    return " ".join(str(value if value is not None else "").split())
+
+
+def _md_code(value) -> str:
+    """インラインコード内の改行とバッククォート衝突を防ぐ。"""
+    text = _md_line(value)
+    if "`" in text:
+        return f"`` {text} ``"
+    return f"`{text}`"
 
 
 def _md_table(headers: list[str], rows: list[list]) -> str:
@@ -39,7 +52,7 @@ def _render_models_md(data: dict) -> str:
     for row in providers:
         mark = "✓" if (row.get("ready") and not row.get("error")) else ("⚠" if row.get("ready") else "—")
         if row.get("error"):
-            note = f"到達不可: {str(row['error'])[:80]}"
+            note = f"到達不可: {_md_line(row['error'])[:80]}"
         elif not row.get("ready") and row.get("requires_activation"):
             missing = ", ".join(row.get("missing_settings") or []) or "設定確認"
             note = f"無効: {missing}"
@@ -54,25 +67,43 @@ def _render_models_md(data: dict) -> str:
         rows.append([mark, row.get("provider", ""), "—", "—", note])
     if rows:
         parts.append(_md_table(["状態", "プロバイダ", "モデル数", "Free", "備考"], rows))
-    parts.append(
+    summary_lines = [
         f"- Free候補: **{data.get('free_candidates')}** 件（うち今すぐ使用可 **{data.get('usable_now')}**）"
-        f" / 全 {data.get('total_models')} モデル\n"
-        f"- 既定: `{data.get('default_model')}`"
-    )
+        f" / 全 {data.get('total_models')} モデル",
+        f"- 既定: {_md_code(data.get('default_model'))}",
+    ]
     blocked = data.get("credit_blocked") or {}
     if blocked:
-        parts.append("- クレジット枯渇（402）で自動選抜から除外: " + ", ".join(sorted(blocked)))
+        summary_lines.append("- クレジット枯渇（402）で自動選抜から除外: " + ", ".join(sorted(blocked)))
+    non_chat = data.get("non_chat_candidates") or 0
+    if non_chat:
+        summary_lines.append(f"- 非チャット（埋め込み・分類器・画像/音声生成）{non_chat} 件は自動選抜から除外（一覧には表示）")
+    gone_models = data.get("gone_models") or []
+    if gone_models:
+        summary_lines.append(f"- 直近で廃止応答（404/410）を観測したモデル {len(gone_models)} 件は既定・自動選抜から除外")
     cooling = data.get("cooling") or {}
     if cooling:
         shown = list(cooling)[:8]
         more = f" … 他 {len(cooling) - len(shown)} 件" if len(cooling) > len(shown) else ""
-        parts.append(f"- クールダウン中 {len(cooling)} 件: " + ", ".join(shown) + more)
+        summary_lines.append(f"- クールダウン中 {len(cooling)} 件: " + ", ".join(_md_line(x) for x in shown) + more)
+    parts.append("\n".join(summary_lines))
     q = data.get("query")
     if q:
-        parts.append(
-            f"#### 検索結果（`{q.get('query') or ''}` / provider={q.get('provider')} → "
+        q_lines = [
+            f"#### 検索結果（{_md_code(q.get('query') or '')} / provider={_md_line(q.get('provider'))} → "
             f"{q.get('matched')} 件・表示 {q.get('shown')} 件）"
-        )
+        ]
+        if q.get("probed"):
+            q_lines.append(
+                f"- 生存確認: 試行 {q.get('probe_attempted', 0)} / 応答 {q.get('probe_alive', 0)}"
+                + (f" / 遅い {q.get('probe_slow')}" if q.get("probe_slow") else "")
+                + "（404=廃止・403=権限なしは除外）"
+            )
+            for row in (q.get("probe_dropped") or []):
+                q_lines.append(f"  - ✗ {_md_code(row.get('ref'))} [{row.get('verdict')}]: {_md_line(row.get('error'))[:80]}")
+            for row in (q.get("probe_errors") or []):
+                q_lines.append(f"  - ◷ {_md_code(row.get('ref'))} [{row.get('verdict')}]: {_md_line(row.get('error'))[:80]}")
+        parts.append("\n".join(q_lines))
         mrows = []
         for m in (data.get("models") or []):
             tags = []
@@ -82,12 +113,16 @@ def _render_models_md(data: dict) -> str:
                 tags.append("キー未設定")
             if m.get("probe") and m["probe"] != "alive":
                 tags.append(f"要再確認={m['probe']}")
-            mrows.append([f"`{m.get('ref', '')}`", m.get("context_length") or "—", ", ".join(tags) or "有料"])
+            mrows.append([_md_code(m.get("ref", "")), m.get("context_length") or "—", ", ".join(tags) or "有料"])
         if mrows:
             parts.append(_md_table(["モデル", "ctx", "状態"], mrows))
+        else:
+            hint = ("該当なし。query を短くするか provider を外してください" if not q.get("probed")
+                    else "生存確認で全滅しました（キー・権限を確認してください）")
+            parts.append(f"_{hint}_")
     stats = data.get("stats") or []
     if stats:
-        srows = [[f"`{r.get('model', '')}`", r.get("status", ""), r.get("quality", ""), r.get("observations", 0)]
+        srows = [[_md_code(r.get("model", "")), r.get("status", ""), r.get("quality", ""), r.get("observations", 0)]
                  for r in stats[:12]]
         parts.append("#### 品質統計\n" + _md_table(["モデル", "状態", "品質", "観測"], srows))
     return "\n\n".join(parts)
@@ -101,54 +136,122 @@ def _render_panel_md(data: dict) -> str:
     conf_mean = data.get("confidence_mean")
     conf_note = f" / 確信度平均 {conf_mean}" if isinstance(conf_mean, (int, float)) else ""
     out = [f"### パネル回答（{got}/{asked} 体 / 独立 {data.get('independent_sources', data.get('answered'))} 体 / 合意度 {data.get('agreement')}{conf_note}）"]
+    notes: list[str] = []
+    subs = data.get("substitutions") or {}
+    if S.as_int(subs.get("count"), 0, 0, 10 ** 9):
+        who = ", ".join(f"{_md_line(row.get('served_by'))}×{row.get('n')}" for row in (subs.get("models") or [])[:3])
+        notes.append(f"- ℹ️ うち {subs.get('count')} 件は別モデルが回答（{who}）")
     if S.as_str(data.get("confidence_warning")):
-        out.append(f"> ⚠️ {data['confidence_warning']}")
+        notes.append(f"- ⚠️ {_md_line(data['confidence_warning'])}")
+    dropped = parts_meta.get("dropped") or []
+    if dropped:
+        reasons: dict[str, int] = {}
+        for row in dropped:
+            key = str(row.get("reason") or "不明")
+            reasons[key] = reasons.get(key, 0) + 1
+        detail = ", ".join(f"{k} {v}" for k, v in sorted(reasons.items()))
+        notes.append(f"- ✗ 応答しなかった {len(dropped)} 体（{detail}）")
+    if data.get("slot_waited"):
+        notes.append(f"- ℹ️ 提供元の枠待ち {data['slot_waited']} 件")
+    if data.get("quota_report_error"):
+        notes.append(f"- ⚠️ クォータ報告失敗: {_md_line(data['quota_report_error'])}")
+    for index, row in enumerate(data.get("answers") or [], 1):
+        if isinstance(row, dict) and row.get("quota_accounting"):
+            notes.append(f"- ⚠️ #{index} クォータ: {_md_line(row['quota_accounting'])}")
+    if notes:
+        out.append("\n".join(notes))
     groups = data.get("consensus") or []
     if groups:
         rows = [[", ".join(g.get("models") or []), S.truncate(g.get("excerpt") or "", 160)] for g in groups[:5]]
         out.append(_md_table(["モデル", "結論の要旨"], rows))
     if data.get("open_questions"):
         q_lines = ["#### メインに確認したい点"] + [
-            f"- **{row['model']}**: {S.truncate(row['question'], 160)}" for row in data["open_questions"][:5]
+            f"- **{_md_line(row.get('model') or '')}**: {S.truncate(_md_line(row.get('question') or ''), 160)}"
+            for row in data["open_questions"][:5] if isinstance(row, dict)
         ]
-        out.append("\n".join(q_lines))
+        if len(q_lines) > 1:
+            out.append("\n".join(q_lines))
     refined = data.get("refined")
     if isinstance(refined, dict):
+        if refined.get("quota_accounting"):
+            out.append(f"> ⚠️ 統合クォータ: {_md_line(refined['quota_accounting'])}")
         if refined.get("error"):
-            out.append(f"⚠️ 統合に失敗: {S.truncate(refined['error'], 120)}")
+            out.append(f"⚠️ 統合に失敗: {S.truncate(_md_line(refined['error']), 120)}")
         elif refined.get("conclusion"):
-            out.append(f"#### 統合（`{refined.get('model')}`）\n{S.truncate(refined['conclusion'], 220)}")
+            out.append(f"#### 統合（{_md_code(refined.get('model'))}）\n{S.truncate(refined['conclusion'], 220)}")
     out.append("_ℹ️ 合意度は表層・短答の一致であって正しさの保証ではありません。_")
     return "\n\n".join(out)
 
 
 def _render_consult_md(data: dict) -> str:
     """`freeagent_consult` の Markdown 描画（`FREEAGENT_CONTENT_FORMAT=markdown` 時）。"""
-    out = [
-        f"### 相談 `{data.get('session_id')}`（mode={data.get('mode')} / ラウンド{data.get('rounds_run')} / stage={data.get('stage')}）\n"
-        f"- 合意度: **{data.get('agreement')}** / 確信度平均: **{data.get('confidence_mean')}**"
+    head_lines = [
+        f"### 相談 {_md_code(data.get('session_id'))}（mode={_md_line(data.get('mode'))} / ラウンド{data.get('rounds_run')} / stage={_md_line(data.get('stage'))}）",
+        f"- 合意度: **{data.get('agreement')}** / 確信度平均: **{data.get('confidence_mean')}**",
     ]
+    if data.get("quota_report_error"):
+        head_lines.append(f"- ⚠️ クォータ報告失敗: {_md_line(data['quota_report_error'])}")
+    for warning in data.get("quota_accounting") or []:
+        if isinstance(warning, dict):
+            head_lines.append(f"- ⚠️ 第{warning.get('round')}ラウンド {_md_code(warning.get('model'))} クォータ: {_md_line(warning.get('warning'))}")
+    if data.get("redactions"):
+        head_lines.append(f"- 伏せ字: 上流へ送る前に {data['redactions']} 件の秘密を伏せました")
+    out = ["\n".join(head_lines)]
     cons = data.get("consensus") or []
     if cons:
-        rows = [[f"`{r.get('model', '')}`", r.get("confidence") if isinstance(r.get("confidence"), int) else "—",
+        rows = [[_md_code(r.get("model", "")), r.get("confidence") if isinstance(r.get("confidence"), int) else "—",
                  S.truncate(r.get("conclusion") or "", 160)] for r in cons[:5]]
         out.append(_md_table(["モデル", "確信度", "結論"], rows))
     failed_rows = data.get("failed") or []
+    shown_fail = {(row.get("model"), row.get("error")) for row in failed_rows if isinstance(row, dict)}
     if failed_rows:
-        out.append("\n".join(f"- ✗ `{r.get('model')}`（脱落）: {S.truncate(r.get('error') or '', 90)}" for r in failed_rows))
+        out.append("\n".join(f"- ✗ {_md_code(r.get('model'))}（脱落）: {S.truncate(_md_line(r.get('error') or ''), 90)}" for r in failed_rows if isinstance(r, dict)))
+    debate = data.get("debate_summary")
+    if isinstance(debate, dict):
+        d_lines = [
+            "#### 討論推移（表層合意度）\n- "
+            + " → ".join(str(x) for x in debate.get("agreement_by_round", []))
+        ]
+        for p in debate.get("participants", [])[:5]:
+            d_lines.append(
+                f"- {_md_code(p.get('model'))}: 初回「{S.truncate(_md_line(p.get('initial_position') or ''), 60)}」"
+                f" → 最終「{S.truncate(_md_line(p.get('final_position') or ''), 60)}」"
+                + ("（立場変更）" if p.get("changed") else "")
+            )
+            if p.get("strongest_objection"):
+                d_lines.append(f"  - 反論: {S.truncate(_md_line(p['strongest_objection']), 120)}")
+        for row in debate.get("dropped") or []:
+            if (row.get("model"), row.get("error")) in shown_fail:
+                continue
+            d_lines.append(f"- ✗ {_md_code(row.get('model'))}（第{row.get('round')}ラウンド {row.get('kind')} で脱落）: {S.truncate(_md_line(row.get('error') or ''), 90)}")
+        out.append("\n".join(d_lines))
     fs = data.get("findings_summary")
     if fs:
         status = "**blocking**" if fs.get("blocking") else "差し戻し不要"
-        out.append(
+        f_lines = [
             f"- 重要度: critical {fs.get('critical', 0)} / required {fs.get('required', 0)} / "
-            f"optional {fs.get('optional', 0)} / nit {fs.get('nit', 0)}（{status}）"
-        )
+            f"optional {fs.get('optional', 0)} / nit {fs.get('nit', 0)}"
+            + (f" / 語彙外 {fs['unknown']}" if fs.get("unknown") else "")
+            + f"（{status}）"
+        ]
+        cs = data.get("compliance_summary")
+        if cs:
+            c_stat = "**blocking**" if cs.get("blocking") else "適合"
+            f_lines.append(
+                f"- 適合: compliant {cs.get('compliant', 0)} / partial {cs.get('partial', 0)} / "
+                f"noncompliant {cs.get('noncompliant', 0)} / 判定なし {cs.get('unknown', 0)}（{c_stat}）"
+            )
+        if fs.get("truncated"):
+            f_lines.append(f"- ⚠️ 切り詰められた回答 {fs['truncated']} 件")
+        out.append("\n".join(f_lines))
     if data.get("open_questions_for_main"):
-        defaults = {q["question"]: q.get("default") for q in (data.get("open_questions") or [])}
+        defaults = {q["question"]: q.get("default") for q in (data.get("open_questions") or []) if isinstance(q, dict) and "question" in q}
         q_lines = ["#### メインに確認したい点"] + [
-            f"- {q}" + (f"（既定: {defaults[q]}）" if defaults.get(q) else "")
+            f"- {_md_line(q)}" + (f"（既定: {_md_line(defaults[q])}）" if defaults.get(q) else "")
             for q in data["open_questions_for_main"][:5]
         ]
+        if data.get("deferred_questions"):
+            q_lines.append(f"- （上限 {S.QUESTION_CAP} 件を超えた {len(data['deferred_questions'])} 件は `deferred_questions` にあります）")
         out.append("\n".join(q_lines))
     out.append("_ℹ️ 最終判断はメイン。サブの出力は仮説として扱ってください。_")
     return "\n\n".join(out)
@@ -161,6 +264,9 @@ def _render_diagnose_md(data: dict) -> str:
     latency = data.get("latency") or {}
     advice = data.get("advice") or {}
     out = [f"### 診断: 直近 {S.as_int(window.get('days'), 7, 0, 365)} 日（{S.as_str(window.get('since_utc'))} 〜 {S.as_str(window.get('until_utc'))}）"]
+    filters = window.get("filters") or {}
+    if filters.get("kind") or filters.get("model"):
+        out.append(f"- 絞り込み: kind={_md_code(filters.get('kind') or '-')} / model={_md_code(filters.get('model') or '-')}")
     calls = S.as_int(totals.get("calls"), 0, 0, 10 ** 9)
     if not calls:
         out.append("呼び出しの記録がありません（traces が空・窓の外・絞り込みで 0 件）。")
@@ -168,20 +274,40 @@ def _render_diagnose_md(data: dict) -> str:
         rate = totals.get("ok_rate")
         rate_text = f"{S.as_float(rate, 0.0):.1%}" if rate is not None else "-"
         summary = [f"- 呼び出し: **{calls}** 件 / 成功 **{S.as_int(totals.get('ok'), 0, 0, 10 ** 9)}** / 失敗 **{S.as_int(totals.get('failed'), 0, 0, 10 ** 9)}**（成功率 {rate_text}）"]
+        classes = data.get("by_error_class") or {}
+        if classes:
+            summary.append("- 失敗の内訳: " + ", ".join(f"{_md_line(k)} {v}" for k, v in classes.items()))
+        budget = data.get("budget") or {}
+        for item in (budget.get("models") or [])[:3]:
+            summary.append(f"- ⚠️ {_md_code(item.get('model'))} が max_tokens の {item.get('max_ratio')} 倍まで返しています（{item.get('n')} 件・予算超過）")
         if S.as_int(latency.get("n"), 0, 0, 10 ** 9):
             summary.append(f"- 遅延: p50 `{latency.get('p50')}s` / p90 `{latency.get('p90')}s` / p95 `{latency.get('p95')}s` / p99 `{latency.get('p99')}s`（n={S.as_int(latency.get('n'), 0, 0, 10 ** 9)}）")
         out.append("\n".join(summary))
     slow = data.get("slowest_models") or []
     if slow:
-        rows = [[f"`{S.as_str(r.get('model'))}`", S.as_int(r.get("n"), 0, 0, 10 ** 9), f"{r.get('p50')}s", f"{r.get('p95')}s"]
+        rows = [[_md_code(S.as_str(r.get("model"))), S.as_int(r.get("n"), 0, 0, 10 ** 9), f"{r.get('p50')}s", f"{r.get('p95')}s"]
                 for r in slow[:5]]
         out.append("#### 遅いモデル（p95）\n" + _md_table(["モデル", "件数", "p50", "p95"], rows))
     errors = data.get("top_errors") or []
     if errors:
-        rows = [[S.as_int(r.get("count"), 0, 0, 10 ** 9), S.truncate(S.as_str(r.get("error")), 100)] for r in errors[:5]]
+        rows = [[S.as_int(r.get("count"), 0, 0, 10 ** 9), S.truncate(_md_line(S.as_str(r.get("error"))), 100)] for r in errors[:5]]
         out.append("#### 多い失敗\n" + _md_table(["件数", "エラー"], rows))
+    recent = data.get("recent_failures") or []
+    if recent:
+        r_lines = ["#### 直近の失敗"] + [
+            f"- {S.as_str(r.get('at'))} {S.as_str(r.get('kind'))} {_md_code(S.as_str(r.get('model')))} [{S.as_str(r.get('error_class'))}] {S.truncate(_md_line(S.as_str(r.get('error'))), 90)}"
+            for r in recent[:5]
+        ]
+        out.append("\n".join(r_lines))
     if advice:
-        out.append(f"#### 次の一手（`{S.as_str(advice.get('kind')) or '-'}`）\n{S.as_str(advice.get('advice'))}")
+        adv_lines = [f"#### 次の一手（{_md_code(S.as_str(advice.get('kind')) or '-')}）\n{_md_line(S.as_str(advice.get('advice')))}"]
+        check = advice.get("check") or []
+        if check:
+            adv_lines.append("- 確認する設定: " + ", ".join(_md_code(c) for c in check))
+        out.append("\n".join(adv_lines))
+    notes = data.get("notes") or []
+    if notes:
+        out.append("\n".join(f"> ※ {_md_line(n)}" for n in notes))
     return "\n\n".join(out)
 
 
@@ -206,7 +332,9 @@ def _render_models(data: dict) -> str:
             note = f"  [{row['key_env']} 未設定 → 検索のみ]"
         else:
             note = ""
-        lines.append(f"  {mark} {row['provider']:11} {row['models']:4} モデル / Free {row['free']:3}{note}")
+        m_count = S.as_int(row.get("models"), 0, 0, 10 ** 9)
+        f_count = S.as_int(row.get("free"), 0, 0, 10 ** 9)
+        lines.append(f"  {mark} {S.as_str(row.get('provider')):11} {m_count:4} モデル / Free {f_count:3}{note}")
         if row.get("error"):
             lines.append(f"      到達不可: {row['error'][:100]}")
     # **既定で一覧に出さない提供元**（opt-in）を沈黙させない。使いたい人の戻し方まで書く。
@@ -337,7 +465,8 @@ def _render_panel(data: dict) -> str:
     if dropped:
         reasons = {}
         for row in dropped:
-            reasons[row.get("reason")] = reasons.get(row.get("reason"), 0) + 1
+            key = str(row.get("reason") or "不明")
+            reasons[key] = reasons.get(key, 0) + 1
         detail = ", ".join(f"{k} {v}" for k, v in sorted(reasons.items()))
         lines.append(f"ℹ️ 応答しなかった {len(dropped)} 体（{detail}）")
     if data.get("slot_waited"):
@@ -398,6 +527,8 @@ def _render_lookup(data: dict) -> str:
         return f"・{t:.1f} 秒" if isinstance(t, (int, float)) else ""
 
     for src, res in (data.get("results") or {}).items():
+        if not isinstance(res, dict):
+            continue
         items = res.get("items") or []
         if res.get("timed_out"):
             lines.append(f"  ⏱ {src}: 締め切りに間に合いませんでした（取得は継続・次回はキャッシュから）")

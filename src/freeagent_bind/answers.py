@@ -109,7 +109,8 @@ def tool_grounded(args: dict) -> dict:
     return {
         "question": question, "search_query": search_query,
         "citations": citations, "citation_count": len(citations),
-        "sources_used": kb.get("sources"), "source_errors": kb.get("errors"),
+        "sources_used": kb.get("sources"), "unknown_sources": kb.get("unknown_sources") or [],
+        "source_errors": kb.get("errors"),
         **({"routed": True, "routing": kb["routing"]} if kb.get("routed") else {}),
         "injected_citations": window["numbers"], "not_injected_citations": window["omitted"],
         "evidence_citation_count": len(window["numbers"]),
@@ -118,6 +119,9 @@ def tool_grounded(args: dict) -> dict:
         "concurrency": S.PROVIDER_GATE.report(refs),
         **S._quota_report_after_answers(refs),
         "agreement": _grounded_agree["value"], "agreement_source": _grounded_agree["source"],
+        "consensus_share": _grounded_agree["share"],
+        "consensus_clusters": _grounded_agree["clusters"],
+        "consensus_note": S.consensus_note(),
         "agreement_votes": _grounded_agree["votes"],
         "participants": S.participants_of(refs, answers),
         "substitutions": S.substitutions_of(answers),
@@ -186,7 +190,7 @@ def tool_map(args: dict) -> dict:
                             f"重複をまとめ、対立点は残し、出典番号や行番号を落とさない。\n\n{S.truncate(joined, 12000)}")
             reduce_started = S.now_ts()
             red = S.call_model(S.as_str(args.get("reduce_model")) or model, reduce_prompt,
-                             max_tokens=S.as_int(args.get("reduce_max_tokens"), 900, 16, 4000),
+                             max_tokens=S.as_int(args.get("reduce_max_tokens"), max_tokens, 16, 4000),
                              kind="map_reduce")
             data["reduce_s"] = round(S.now_ts() - reduce_started, 3)
             data["reduced"] = red.get("text") or ""
@@ -225,12 +229,13 @@ def _consult_prompt(question: str, main_reply: str, round_no: int, peers: list[d
 
 
 def _previous_questions(rounds: list[dict]) -> list[str]:
-    """直前ラウンドで出ていた質問（「解消した」を数えるため）。無ければ空。"""
-    if len(rounds) < 2:
+    """直前の品質ラウンドで出ていた質問（「解消した」を数えるため）。無ければ空。"""
+    quality = [r for r in rounds if r.get("kind") in ("initial", "reconsider")]
+    if len(quality) < 2:
         return []
     out: list[str] = []
     seen: set[str] = set()
-    for row in rounds[-2].get("answers") or []:
+    for row in quality[-2].get("answers") or []:
         question = S.as_str(row.get("question")).strip()
         if question and S.norm_text(question) not in seen:
             seen.add(S.norm_text(question))
@@ -248,9 +253,10 @@ def tool_consult(args: dict) -> dict:
     depth = S.as_str(args.get("debate_depth"), "normal")
     stored = S.session_get(sid) if sid else None
     if stored:
-        # 再開では mode / draft / basis を引き継ぐ（渡されなければ保存値）。
+        # 再開では mode / draft / basis / depth を引き継ぐ（渡されなければ保存値）。
         # 2 段査読は basis が無いと成立しないので、ここを落とすと再開で片肺になる（実測で踏んだ）。
         mode = S.as_str(args.get("mode")) or S.as_str(stored.get("mode"), mode)
+        depth = S.as_str(args.get("debate_depth")) or S.as_str(stored.get("depth"), depth)
         draft = draft or S.as_str(stored.get("draft"))
         basis = basis or S.as_str(stored.get("basis"))
     question = S.as_str(args.get("question") or (stored or {}).get("question"))
@@ -349,8 +355,9 @@ def tool_consult(args: dict) -> dict:
                     crows.append({"model": ref, "error": res["error"],
                                   **({"quota_accounting": res["quota_accounting"]} if res.get("quota_accounting") else {})})
                     continue
+                parsed_comp = S.parse_labeled(res["text"])
                 row = {"model": ref, "served_by": res.get("served_by"),
-                       "conclusion": S.truncate(res["text"], 400),
+                       "conclusion": parsed_comp["conclusion"] or S.truncate(res["text"], 400),
                        "text": S.truncate(res["text"], 1500),
                        "truncated": bool(res.get("truncated")),
                        "redactions": S.as_int(res.get("redactions"), 0, 0, 999),
@@ -480,7 +487,7 @@ def tool_consult(args: dict) -> dict:
                 "text": debated.get("text") or initial.get("text") or "",
             })
     else:
-        last = [row for row in round_rows if not row.get("error")]
+        last = list(round_rows)
     question_rows = last
     last = [row for row in last if not row.get("error")]
     open_questions = []
@@ -542,7 +549,7 @@ def tool_consult(args: dict) -> dict:
         "consensus_clusters": _consult_agree["clusters"],
         "consensus_note": S.consensus_note(),
         "agreement_votes": _consult_agree["votes"],
-        "participants": S.participants_of(refs, last),
+        "participants": S.participants_of(refs, question_rows),
         "substitutions": S.substitutions_of(last),
         "agreement_note": S._agreement_note(_consult_agree["source"]),
         "confidence_mean": round(sum(conf) / len(conf), 1) if conf else None,
@@ -552,7 +559,8 @@ def tool_consult(args: dict) -> dict:
         "confidence_calibration": S.confidence_calibration([r.get("model") for r in round_rows]),
         "consensus": last,
         "failed": [{"model": row.get("model"), "error": S.truncate(row.get("error") or "", 160)}
-                   for row in compliance_failures + rounds[-1]["answers"] if row.get("error")],
+                   for row in compliance_failures + (round_rows if (depth == "deep" and not do_debate) else rounds[-1]["answers"])
+                   if row.get("error")],
         "open_questions_for_main": open_questions_for_main,
         "open_questions": kept,
         "deferred_questions": deferred,

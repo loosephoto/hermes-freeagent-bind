@@ -34,7 +34,7 @@ _UNITS = ("items", "item", "units", "unit", "pieces", "piece", "metres", "meters
 _INTERVAL_RE = re.compile(
     r"^([\[\]\(\)])\s*(-?\d+(?:\.\d+)?(?:/\d+)?)\s*,\s*(-?\d+(?:\.\d+)?(?:/\d+)?)\s*([\[\]\(\)])$")
 _NUM_RE = re.compile(r"^-?\d+(?:\.\d+)?(?:/\d+)?$")
-_EMPTY_WORDS = ("empty", "emptyset", "∅", "{}", "no solution", "なし", "空集合", "解なし")
+_EMPTY_WORDS = ("empty", "emptyset", "∅", "{}", "nosolution", "なし", "空集合", "解なし", "-", "n/a", "none")
 _NEGATION_RE = re.compile(r"(?:not|no|never|ではなく|ではない|じゃない|違い)\s*$", re.I)
 
 
@@ -79,22 +79,52 @@ def _strip_units(text: str) -> str:
     return out
 
 
+def _unwrap_boxed(text: str) -> str:
+    """`\\boxed{...}` の外側の波括弧だけを取り除き、中身を残す。"""
+    out = text
+    for _ in range(3):
+        idx = out.find("\\boxed")
+        if idx == -1:
+            break
+        j = idx + 6
+        while j < len(out) and out[j].isspace():
+            j += 1
+        if j >= len(out) or out[j] != "{":
+            out = out[:idx] + out[idx + 6:]
+            continue
+        depth = 0
+        end = -1
+        for k in range(j, len(out)):
+            if out[k] == "{":
+                depth += 1
+            elif out[k] == "}":
+                depth -= 1
+                if depth == 0:
+                    end = k
+                    break
+        if end == -1:
+            out = out[:idx] + out[j + 1:]
+        else:
+            out = out[:idx] + out[j + 1:end] + out[end + 1:]
+    return out
+
+
 def _latex_to_plain(text: str) -> str:
     """LaTeX の表記を数値・集合の比較ができる平文へ寄せる（Math-Verify の転用部分）。"""
     out = text
     out = re.sub(r"\\[\(\[]|\\[\)\]]|\$\$?", "", out)          # $ \( \[ など
     out = re.sub(r"\\(?:left|right|quad|qquad|[;!,])", "", out)
     out = re.sub(r"\\(?:text|mathrm|mathbf|operatorname)\{([^{}]*)\}", r"\1", out)
+    out = _unwrap_boxed(out)
     # \frac13 → 1/3、\frac{2}{7} → 2/7、\dfrac / \tfrac も同じ扱い
     for _ in range(3):
         out = re.sub(r"\\(?:d|t|c)?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}", r"\1/\2", out)
         out = re.sub(r"\\(?:d|t|c)?frac\s*(\d)\s*(\d)", r"\1/\2", out)
-    out = out.replace("\\boxed", "").replace("\\cup", ",").replace("\\cdot", "*")
+    out = out.replace("\\cup", ",").replace("\\cdot", "*")
     out = out.replace("\\times", "*").replace("\\%", "%").replace("\\pmod", " mod ")
     out = out.replace("\\pi", "pi").replace("\\infty", "inf")
     out = re.sub(r"\\sqrt\s*\{([^{}]+)\}", r"sqrt(\1)", out)
     out = out.replace("\\", "")
-    out = re.sub(r"(\d)\s*%\s*", r"\1/100 ", out)              # 10% → 10/100
     out = re.sub(r"(\d+(?:\.\d+)?)\s*%", lambda m: str(float(m.group(1)) / 100), out)
     return out
 
@@ -153,7 +183,7 @@ def parse_value(text: str) -> dict:
     kind: ``number`` / ``interval`` / ``set`` / ``empty`` / ``text``
     """
     norm = normalize_value(text)
-    if not norm or any(word in norm for word in _EMPTY_WORDS) or norm in ("-", "n/a", "none"):
+    if not norm or norm in _EMPTY_WORDS:
         return {"kind": "empty", "value": frozenset()}
     match = _INTERVAL_RE.match(norm)
     if match:
@@ -184,6 +214,17 @@ def _interval_ints(value: tuple) -> frozenset | None:
     return frozenset(Fraction(x) for x in range(start, end + 1))
 
 
+def _set_exact_key(v):
+    if isinstance(v, Fraction):
+        return v
+    if isinstance(v, float) and not math.isfinite(v):
+        return None if math.isnan(v) else ("inf", v > 0)
+    try:
+        return _as_fraction(v)
+    except (ValueError, OverflowError):
+        return v
+
+
 def values_equal(got: str, want: str, kind: str = "", tol: float = 1e-6) -> bool:
     """抽出した回答と期待値を**厳密に**比べる（言及や否定文は通さない）。
 
@@ -200,7 +241,7 @@ def values_equal(got: str, want: str, kind: str = "", tol: float = 1e-6) -> bool
         rset = right["value"] if right["kind"] == "set" else (
             _interval_ints(right["value"]) if right["kind"] == "interval" else None)
         if lset is not None and rset is not None:
-            return lset == rset
+            return {_set_exact_key(x) for x in lset} == {_set_exact_key(x) for x in rset}
         if left["kind"] == right["kind"] == "interval":
             # 集合に落とせない（無限・非整数）場合は境界と開閉で比較
             return (float(left["value"][0]) == float(right["value"][0])
@@ -209,13 +250,18 @@ def values_equal(got: str, want: str, kind: str = "", tol: float = 1e-6) -> bool
         return False
     if left["kind"] == "number" and right["kind"] == "number":
         a, b = left["value"], right["value"]
+        fa, fb = float(a), float(b)
+        if math.isnan(fa) or math.isnan(fb):
+            return False
+        if not math.isfinite(fa) or not math.isfinite(fb):
+            return fa == fb
         # kind="exact"（分数で答える問題）は**厳密一致**。1/3 と 0.333 を通してはいけない。
         if kind == "exact":
             return _as_fraction(a) == _as_fraction(b)
         if isinstance(a, Fraction) and isinstance(b, Fraction):
             return a == b
-        diff = abs(float(a) - float(b))
-        return diff <= max(0.5, abs(float(b)) * tol)
+        diff = abs(fa - fb)
+        return diff <= max(0.5, abs(fb) * tol)
     return left["kind"] == "text" and right["kind"] == "text" and left["value"] == right["value"]
 
 
@@ -233,7 +279,36 @@ def _clean_tail(tail: str) -> str:
     for suffix in ("\\]", "\\)", "$$", "$"):
         if out.endswith(suffix):
             out = out[: -len(suffix)].rstrip()
-    return out.strip(" \t\\")
+    return out.strip(" \t")
+
+
+def _extract_last_boxed(body: str) -> str | None:
+    """ネストした `{}` を含む最後の `\\boxed{...}` の中身を返す。"""
+    last_val = None
+    pos = 0
+    while True:
+        idx = body.find("\\boxed", pos)
+        if idx == -1:
+            break
+        j = idx + 6
+        while j < len(body) and body[j].isspace():
+            j += 1
+        if j >= len(body) or body[j] != "{":
+            pos = idx + 6
+            continue
+        depth = 0
+        for k in range(j, len(body)):
+            if body[k] == "{":
+                depth += 1
+            elif body[k] == "}":
+                depth -= 1
+                if depth == 0:
+                    last_val = body[j + 1:k].strip()
+                    pos = k + 1
+                    break
+        else:
+            break
+    return last_val
 
 
 def _is_junk(tail: str) -> bool:
@@ -269,9 +344,9 @@ def extract_final_answer(text: str, truncated: bool = False) -> tuple[str | None
         if tail and not _is_junk(tail):
             return tail, "final_line"
 
-    boxed = list(re.finditer(r"\\boxed\s*\{([^{}]*)\}", body))
-    if boxed:
-        return boxed[-1].group(1).strip(), "boxed"
+    boxed_val = _extract_last_boxed(body)
+    if boxed_val is not None:
+        return boxed_val, "boxed"
 
     # ここから先は「本文が短い」ときだけ許す推測。長文からは値を拾わない。
     if len(body) > 200:
@@ -281,14 +356,15 @@ def extract_final_answer(text: str, truncated: bool = False) -> tuple[str | None
     if lines:
         last = lines[-1]
         if len(last) <= 80:
-            nums = list(re.finditer(r"-?\d+(?:\.\d+)?(?:/\d+)?", _fold_unicode(last)))
+            folded = _fold_unicode(last)
+            nums = list(re.finditer(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?(?:/\d+)?", folded))
             if nums:
                 picked = None
                 for match in reversed(nums):          # 最後の数値を優先
-                    prefix = last[max(0, match.start() - 12):match.start()]
-                    if _NEGATION_RE.search(prefix) and len(nums) > 1:
+                    prefix = folded[max(0, match.start() - 12):match.start()]
+                    if _NEGATION_RE.search(prefix):
                         continue                       # 「not 4913」の 4913 は採らない
-                    picked = match.group(0)
+                    picked = match.group(0).replace(",", "")
                     break
                 if picked:
                     return picked, "last_line"

@@ -93,8 +93,9 @@ def harness_message(info: dict) -> str:
     parts = [f"Hermes Agent 以外のクライアント（{info.get('client') or info.get('marker') or '不明'}）で"
              "動作しています。"]
     if _harness_backend_is_default():
+        other_count = sum(1 for p in S.PROVIDER_ORDER if p != "nous")
         parts.append("既定の推論先 hermes proxy（127.0.0.1:8645）が無いと nous プロバイダは使えません"
-                     "（FREEAGENT_BASE_URL で変更可。nous 以外の " + str(len(S.PROVIDER_ORDER) - 1) +
+                     "（FREEAGENT_BASE_URL で変更可。nous 以外の " + str(other_count) +
                      " 社（OpenRouter / NVIDIA / Gemini ほか・一覧は freeagent_models）は"
                      "キーと必要な Free-tier 確認があれば使えます）。")
     parts.append("自発利用の設定（SOUL.md・tools.exclude・apply_proactive.py）は Hermes 専用です。")
@@ -183,9 +184,12 @@ def harness_set_level(params) -> dict | None:
 def harness_log_notification() -> dict | None:
     """notifications/initialized の後に 1 回だけ送るログ通知（other のときだけ）。送らないなら None。"""
     with _HARNESS_LOCK:
-        info = S._HARNESS["info"]
-        if (S._HARNESS["notified"] or not info or info.get("kind") != "other" or not harness_warn_enabled()
-                or _LOG_LEVELS.index(S._HARNESS["log_level"]) > _LOG_LEVELS.index("warning")):
+        info = S._HARNESS.get("info")
+        level = S._HARNESS.get("log_level") or "info"
+        if level not in _LOG_LEVELS:
+            level = "info"
+        if (S._HARNESS.get("notified") or not info or info.get("kind") != "other" or not harness_warn_enabled()
+                or _LOG_LEVELS.index(level) > _LOG_LEVELS.index("warning")):
             return None
         S._HARNESS["notified"] = True
     return {"jsonrpc": "2.0", "method": "notifications/message",
@@ -197,13 +201,13 @@ def harness_log_notification() -> dict | None:
 def harness_first_call(data: dict) -> str:
     """最初のツール結果にだけ判定結果を載せる。content に前置する文字列（other のときだけ ⚠ 1 行）を返す。"""
     with _HARNESS_LOCK:
-        info = S._HARNESS["info"]
+        info = S._HARNESS.get("info")
         if not info or S._HARNESS.get("first_call_done"):
             return ""
         S._HARNESS["first_call_done"] = True
     if info["kind"] == "hermes":
         return ""
-    data["harness"] = {k: info[k] for k in ("kind", "client", "source", "reason")}
+    data["harness"] = {k: info.get(k) for k in ("kind", "client", "source", "reason")}
     if info["kind"] == "other" and harness_warn_enabled():
         return f"⚠️ {harness_message(info)}\n"
     return ""
@@ -212,10 +216,10 @@ def harness_first_call(data: dict) -> str:
 def harness_status() -> dict | None:
     """freeagent_models が常に返す判定結果（未判定＝initialize 前なら None）。"""
     with _HARNESS_LOCK:
-        info = S._HARNESS["info"]
+        info = S._HARNESS.get("info")
     if not info:
         return None
-    return {**{k: info[k] for k in ("kind", "client", "client_version", "source", "reason")},
+    return {**{k: info.get(k) for k in ("kind", "client", "client_version", "source", "reason")},
             "warn": harness_warn_enabled()}
 
 

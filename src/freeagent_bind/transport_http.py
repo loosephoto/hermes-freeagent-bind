@@ -226,9 +226,15 @@ def _http_origin_ok(headers, allowed_hosts: set[str]) -> tuple[bool, str]:
         return True, ""
     if origin.lower() == "null":
         return False, "Origin: null は拒否しました（ローカルファイルからの呼び出しは遮断します）"
-    parsed = urllib.parse.urlsplit(origin)
+    try:
+        parsed = urllib.parse.urlsplit(origin)
+    except ValueError:
+        return False, f"Origin の形式が不正です: {origin[:80]}"
     if parsed.scheme not in ("http", "https"):
         return False, f"Origin のスキームが不正です: {origin[:80]}"
+    if (parsed.username is not None or parsed.password is not None
+            or parsed.path or parsed.query or parsed.fragment):
+        return False, f"Origin の形式が不正です: {origin[:80]}"
     host = (parsed.hostname or "").lower()
     if host in allowed_hosts:
         return True, ""
@@ -247,9 +253,13 @@ def _http_host_ok(headers, allowed_hosts: set[str]) -> tuple[bool, str]:
     if not host_header:
         return True, ""   # HTTP/1.0 には Host が無い
     try:
-        parsed_host = urllib.parse.urlsplit("//" + host_header).hostname
+        parsed = urllib.parse.urlsplit("//" + host_header)
     except ValueError:
-        parsed_host = None
+        return False, f"Host が許可されていません: {host_header[:80]}"
+    if (parsed.username is not None or parsed.password is not None
+            or parsed.path or parsed.query or parsed.fragment):
+        return False, f"Host の形式が不正です: {host_header[:80]}"
+    parsed_host = parsed.hostname
     if parsed_host and parsed_host in allowed_hosts:
         return True, ""
     return False, f"Host が許可されていません: {(parsed_host or host_header)[:80]}"
@@ -295,6 +305,8 @@ def _http_make_handler(config: dict):
                 self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            if self.close_connection:
+                self.send_header("Connection", "close")
             if session_id:
                 self.send_header(S.HTTP_SESSION_HEADER, session_id)
             self.end_headers()
@@ -333,25 +345,39 @@ def _http_make_handler(config: dict):
         def do_POST(self):  # noqa: N802 - 親の API 名
             if not self._guard():
                 return
-            try:
-                length = int(self.headers.get("content-length") or 0)
-            except (TypeError, ValueError):
+            te = (self.headers.get("transfer-encoding") or "").strip().lower()
+            if "chunked" in te:
+                self.close_connection = True
+                return self._error(411, -32600, "chunked transfer-encoding is not supported")
+            raw_len = self.headers.get("content-length")
+            if raw_len is not None:
+                try:
+                    length = int(raw_len)
+                except (TypeError, ValueError):
+                    self.close_connection = True
+                    return self._error(400, -32600, "invalid Content-Length")
+                if length < 0:
+                    self.close_connection = True
+                    return self._error(400, -32600, "invalid Content-Length")
+            else:
                 length = 0
             if length > S.HTTP_MAX_BODY:
+                self.close_connection = True
                 return self._error(413, -32600, f"request body too large（上限 {S.HTTP_MAX_BODY} バイト）")
             raw = self.rfile.read(length) if length > 0 else b""
             try:
                 msg = json.loads(raw.decode("utf-8")) if raw else None
             except Exception:
                 return self._error(400, -32700, "parse error")
-            if msg is None:
+            if msg is None or (isinstance(msg, list) and not msg):
                 return self._error(400, -32600, "invalid request")
             sid = (self.headers.get(S.HTTP_SESSION_HEADER) or "").strip()
             session = _http_session_get(sid) if sid else None
             if sid and session is None:
                 return self._error(404, -32001, "session not found（initialize からやり直してください）")
             new_sid = None
-            if isinstance(msg, dict) and msg.get("method") == "initialize" and session is None:
+            if (isinstance(msg, dict) and msg.get("method") == "initialize"
+                    and msg.get("id") is not None and session is None):
                 new_sid = _http_session_new()
                 session = _http_session_get(new_sid)
             marker = (self.headers.get(S.HARNESS_MARKER_HEADER) or "").strip() or None
@@ -396,10 +422,14 @@ def _http_make_handler(config: dict):
                 self.wfile.flush()
                 while True:
                     with session["cv"]:
+                        if session.get("closed"):
+                            break
                         if session["queue"]:
                             note = session["queue"].pop(0)
                         else:
                             session["cv"].wait(S.HTTP_SSE_KEEPALIVE)
+                            if session.get("closed") and not session["queue"]:
+                                break
                             note = session["queue"].pop(0) if session["queue"] else None
                     if note is None:
                         if session.get("closed"):

@@ -13,7 +13,7 @@ import re
 
 from . import server as S  # noqa: E402
 
-DIAG_MAX_LINES = S._env_int("FREEAGENT_DIAG_MAX_LINES", 20000)
+DIAG_MAX_LINES = max(1, S._env_int("FREEAGENT_DIAG_MAX_LINES", 20000))
 
 
 DIAG_SLOW_MIN_CALLS = 3
@@ -200,8 +200,9 @@ def tool_diagnose(args: dict) -> dict:
     if kind_filter:
         rows = [r for r in rows if S.as_str(r.get("kind")) == kind_filter]
     if model_filter:
+        needle = model_filter.lower()
         rows = [r for r in rows
-                if model_filter in (S.as_str(r.get("ref")), S.as_str(r.get("served_by")))]
+                if needle in S.as_str(r.get("ref")).lower() or needle in S.as_str(r.get("served_by")).lower()]
     if run_filter:
         rows = [r for r in rows if S.as_str(r.get("run")) == run_filter]
     ok_rows = [r for r in rows if r.get("ok")]
@@ -308,21 +309,28 @@ def tool_diagnose(args: dict) -> dict:
         ts = S.as_float(row.get("ts"), 0.0)
         if ts and (not slot["first_ts"] or ts < slot["first_ts"]):
             slot["first_ts"] = ts
+    def _fmt_ts(ts: float) -> str:
+        if not ts:
+            return ""
+        try:
+            return datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+        except (OSError, OverflowError, ValueError):
+            return ""
+
     run_rows = []
     for slot in per_run.values():
         run_rows.append({"run": slot["run"], "tool": slot["tool"], "calls": slot["calls"],
                          "ok": slot["ok"], "failed": slot["failed"],
                          "ok_rate": round(slot["ok"] / slot["calls"], 3) if slot["calls"] else None,
-                         "at": datetime.datetime.fromtimestamp(slot["first_ts"]).strftime("%Y-%m-%d %H:%M:%S")
-                         if slot["first_ts"] else "",
+                         "at": _fmt_ts(slot["first_ts"]),
                          "error_classes": dict(sorted(slot["error_classes"].items(),
                                                       key=lambda kv: (-kv[1], kv[0])))})
     run_rows.sort(key=lambda row: (-row["failed"], -row["calls"], row["run"]))
     recent = []
     for row in fail_rows[-limit:]:
-        recent.append({"ts": round(S.as_float(row.get("ts"), 0.0), 3),
-                       "at": datetime.datetime.fromtimestamp(S.as_float(row.get("ts"), 0.0)).strftime("%Y-%m-%d %H:%M:%S")
-                       if S.as_float(row.get("ts"), 0.0) else "",
+        ts_val = S.as_float(row.get("ts"), 0.0)
+        recent.append({"ts": round(ts_val, 3),
+                       "at": _fmt_ts(ts_val),
                        "kind": S.as_str(row.get("kind")),
                        "model": S.as_str(row.get("ref")),
                        "error_class": _row_error_class(row),

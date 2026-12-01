@@ -6,6 +6,7 @@ server 側の名前は `S.<name>` の属性参照で呼ぶ（テストが `patch
 """
 from __future__ import annotations
 
+import math
 import re
 
 from . import server as S  # noqa: E402
@@ -128,36 +129,47 @@ _NO_ANSWER = ("なし", "無し", "ありません", "none", "-", "n/a", "特に
 
 
 def _json_first(obj: dict, *keys: str):
-    """JSON オブジェクトから候補キーのうち最初に見つかった非 None 値を返す。"""
+    """JSON オブジェクトから候補キーのうち最初に見つかった非 None・非空値を返す。"""
     if not isinstance(obj, dict):
         return None
     low = {k.lower(): v for k, v in obj.items() if isinstance(k, str)}
+    empty_match = None
+    has_empty = False
     for key in keys:
-        if key in obj and obj[key] is not None:
-            return obj[key]
-        kl = key.lower()
-        if kl in low and low[kl] is not None:
-            return low[kl]
-    return None
+        val = obj[key] if (key in obj and obj[key] is not None) else low.get(key.lower())
+        if val is None:
+            continue
+        if isinstance(val, str) and not val.strip():
+            if not has_empty:
+                empty_match, has_empty = val, True
+            continue
+        return val
+    return empty_match if has_empty else None
 
 
 def _json_confidence(raw) -> int | None:
-    """JSON 値の確信度を 0〜100 の整数に正規化する（bool や範囲外は None）。"""
+    """JSON 値の確信度を 0〜100 の整数に正規化する（bool・非有限・範囲外は None）。"""
     if isinstance(raw, bool) or raw is None:
         return None
     if isinstance(raw, (int, float)):
-        val = float(raw)
+        try:
+            val = float(raw)
+        except OverflowError:
+            return None
+        if not math.isfinite(val):
+            return None
         if 0.0 < val <= 1.0 and isinstance(raw, float):
             val *= 100.0
     elif isinstance(raw, str):
+        has_pct = "%" in raw or "％" in raw
         s = raw.strip().rstrip("%％").strip()
         val = S.as_float(s, -1.0)
-        if "." in s and 0.0 <= val <= 1.0:
+        if not has_pct and "." in s and 0.0 <= val <= 1.0:
             val *= 100.0
     else:
         return None
     if 0.0 <= val <= 100.0:
-        return int(val)
+        return int(round(val))
     return None
 
 
@@ -173,8 +185,12 @@ def _json_findings(raw, limit: int = 6, max_chars: int = 240) -> list[str]:
     for item in items:
         if isinstance(item, dict):
             axis = S.as_str(_json_first(item, "axis", "軸", "requirement", "要件")).strip()
-            loc = S.as_str(_json_first(item, "location", "箇所", "where", "target")).strip()
+            loc_raw = _json_first(item, "location", "箇所", "where", "target")
+            loc = (str(loc_raw) if isinstance(loc_raw, int) and not isinstance(loc_raw, bool)
+                   else S.as_str(loc_raw).strip())
             body = S.as_str(_json_first(item, "reason", "detail", "message", "issue", "description", "理由", "内容")).strip()
+            if not (loc or body):
+                continue
             prefix = f"[{axis}] " if axis else ""
             if loc and body:
                 text = f"{prefix}{loc} — {body}"
@@ -232,7 +248,7 @@ def parse_labeled(text: str) -> dict:
             if "." in raw and val <= 1.0:
                 val *= 100.0
             if 0 <= val <= 100:
-                out["confidence"] = int(val)
+                out["confidence"] = int(round(val))
                 out["labels_found"] += 1
         m = _LABEL_QUESTION.search(line)
         if m and not out["question"]:
@@ -278,8 +294,8 @@ def parse_review(text: str) -> dict:
                             seen_axes.append(axl)
                 out["axes"] = seen_axes
             if out["severity"] or out["findings"] or axes_explicit:
-                if not axes_explicit:
-                    # JSON に axes が無い場合は findings 内から軸を拾う（本文中の否定表現への誤爆を避ける）
+                # axes が未指定、または非英語語彙等で解決不能だった場合は findings 内から軸を拾う。
+                if (not axes_explicit or not out["axes"]) and out["findings"]:
                     f_low = "\n".join(out["findings"]).lower()
                     out["axes"] = [axis for axis in REVIEW_AXES if axis in f_low]
                 return out
@@ -322,14 +338,14 @@ def summarize_review(rows: list[dict]) -> dict:
 
 
 _LABEL_COMPLIANCE = re.compile(
-    r"(?:判定|適合|compliance)\s*[:：]\s*([A-Za-zぁ-んァ-ヶ一-龠]{2,16})", re.I)
+    r"(?:判定|適合|compliance)\s*[:：]\s*([A-Za-z_-ぁ-んァ-ヶ一-龠]{2,20})", re.I)
 
 
 _COMPLIANCE_ALIAS = {
     "compliant": "compliant", "適合": "compliant", "ok": "compliant", "満たす": "compliant",
     "partial": "partial", "一部適合": "partial", "一部": "partial", "部分的": "partial",
-    "noncompliant": "noncompliant", "不適合": "noncompliant", "ng": "noncompliant",
-    "満たさない": "noncompliant",
+    "noncompliant": "noncompliant", "non-compliant": "noncompliant", "non_compliant": "noncompliant",
+    "不適合": "noncompliant", "ng": "noncompliant", "満たさない": "noncompliant",
 }
 
 
@@ -402,6 +418,18 @@ def _is_no_answer(value: str) -> bool:
     return (value or "").lower().rstrip(" .。!?！？;；").strip() in _NO_ANSWER
 
 
+def _json_str_or_list(raw) -> str | None:
+    """文字列または文字列配列を 1 つのテキストに正規化する。"""
+    if isinstance(raw, str):
+        return raw.strip().strip("* ")
+    if isinstance(raw, list):
+        items = [x.strip().strip("* ") for x in raw if isinstance(x, str) and x.strip()]
+        if items:
+            return "; ".join(items)
+        return ""
+    return None
+
+
 def parse_verdict(text: str) -> dict:
     """検証者の「判定/反証/見落とし/確信度」を構造化する（JSON 優先・行ラベルへフォールバック）。"""
     out = {"verdict": "", "objection": "", "oversight": "", "confidence": None, "labels_found": 0}
@@ -410,25 +438,24 @@ def parse_verdict(text: str) -> dict:
         if obj:
             v_raw = _json_first(obj, "verdict", "判定", "assessment")
             if isinstance(v_raw, str) and v_raw.strip():
-                vl = v_raw.strip().lower()
+                vl = v_raw.strip().lower().replace("-", "_").replace(" ", "_")
                 if vl in ("妥当", "ok", "valid"):
                     out["verdict"] = "妥当"
                     out["labels_found"] += 1
-                elif vl.startswith("needs") or vl in ("要修正", "revise"):
+                elif vl in ("要修正", "revise", "needs_revision", "needsrevision"):
                     out["verdict"] = "要修正"
                     out["labels_found"] += 1
-                elif vl in ("根拠不足", "insufficient"):
+                elif vl in ("根拠不足", "insufficient", "insufficient_evidence",
+                            "needs_evidence", "needs_more_evidence"):
                     out["verdict"] = "根拠不足"
                     out["labels_found"] += 1
-            obj_raw = _json_first(obj, "objection", "反証", "反論", "counterargument", "counter")
-            if isinstance(obj_raw, str):
-                value = obj_raw.strip().strip("* ")
-                out["objection"] = "" if _is_no_answer(value) else S.truncate(value, 400)
+            obj_val = _json_str_or_list(_json_first(obj, "objection", "反証", "反論", "counterargument", "counter"))
+            if obj_val is not None:
+                out["objection"] = "" if _is_no_answer(obj_val) else S.truncate(obj_val, 400)
                 out["labels_found"] += 1
-            ov_raw = _json_first(obj, "oversight", "見落とし", "抜け", "missing")
-            if isinstance(ov_raw, str):
-                value = ov_raw.strip().strip("* ")
-                out["oversight"] = "" if _is_no_answer(value) else S.truncate(value, 400)
+            ov_val = _json_str_or_list(_json_first(obj, "oversight", "見落とし", "抜け", "missing"))
+            if ov_val is not None:
+                out["oversight"] = "" if _is_no_answer(ov_val) else S.truncate(ov_val, 400)
                 out["labels_found"] += 1
             conf = _json_confidence(_json_first(obj, "confidence", "確信度", "自信"))
             if conf is not None:
@@ -467,7 +494,7 @@ def parse_verdict(text: str) -> dict:
             if "." in raw and val <= 1.0:
                 val *= 100.0
             if 0 <= val <= 100:
-                out["confidence"] = int(val)
+                out["confidence"] = int(round(val))
                 out["labels_found"] += 1
     return out
 
@@ -612,9 +639,12 @@ def tool_models(args: dict) -> dict:
     if harness:
         data["harness"] = harness
 
-    searching = bool(query or provider_filter or args.get("all") or args.get("probe"))
+    probe = S.as_flag(args.get("probe"))
+    show_all = S.as_flag(args.get("all"))
+    with_stats = S.as_flag(args.get("stats"))
+    searching = bool(query or provider_filter or show_all or probe)
     # probe は実際にモデルを呼ぶため、free_only 省略時でも有料モデルは対象にしない。
-    free_only = S.as_flag(args.get("free_only")) or bool(args.get("probe"))
+    free_only = S.as_flag(args.get("free_only")) or probe
     if searching:
         # 明示指定されたプロバイダは巡回順に無くても在庫を見る（HF は既定で巡回順に居ない）。
         rows = S.all_models(extra_providers=[provider_filter] if provider_filter else None)
@@ -623,7 +653,7 @@ def tool_models(args: dict) -> dict:
                    if (not provider_filter or r.get("provider") == provider_filter)
                    and (not free_only or r.get("free"))
                    and (not needle or needle in str(r.get("id", "")).lower())]
-        if args.get("probe") and not provider_filter:
+        if probe and not provider_filter:
             ready_rows = [r for r in matched if S.provider_ready(S.as_str(r.get("provider")))]
             if ready_rows:
                 matched = ready_rows
@@ -649,7 +679,8 @@ def tool_models(args: dict) -> dict:
             if hidden:
                 shown = [r for r in shown if S.make_ref(r["provider"], r["id"]) not in gone]
                 data["query"]["gone_hidden"] = len(hidden)
-        if args.get("probe") and shown:
+                data["query"]["shown"] = len(shown)
+        if probe and shown:
             # 一覧は実態と乖離する（実測: NVIDIA の一覧 82 件の大半が 410 EOL、HF は権限で 403）。
             # 実際に 1 回だけ呼んで**呼べるものだけ**を残す。件数は絞る（呼び出しは課金・レートに触れる）。
             probe_limit = S.as_int(args.get("probe_limit"), min(len(shown), 12), 1, 40)
@@ -743,8 +774,9 @@ def tool_models(args: dict) -> dict:
             })
             by_id = {(r["model"]["provider"], r["model"]["id"]): r["verdict"] for r in probed}
             shown = [dict(m, probe=by_id.get((m["provider"], m["id"])) or "alive") for m in kept]
+            data["query"]["shown"] = len(shown)
         data["models"] = [_fresh_row(r) for r in shown]
-    if args.get("stats"):
+    if with_stats:
         data["stats"] = [
             {"model": ref, "status": S.model_status(ref), "quality": S.model_quality(ref),
              "observations": S.model_observations(ref)}
@@ -903,10 +935,12 @@ def _refine_answers(question: str, answers: list[dict], refs: list[str], args: d
         used = set(refs) | {S.as_str(a.get("served_by")) for a in good if S.as_str(a.get("served_by"))}
         ex_set = set(S.as_str_list(args.get("exclude")) + S.env_excluded_models())
         cooling = S.cooling_refs()
-        blocked = {p for p in S.PROVIDER_ORDER if S.provider_auth_blocked(p)}
+        gone = S.gone_refs()
+        blocked = {p for p in S.PROVIDER_ORDER
+                   if S.provider_auth_blocked(p) or S.provider_credit_blocked(p)}
         pool = [r for r in S.free_model_refs(free_only=True, chat_only=True)
                 if r not in used and not S._is_model_excluded(r, ex_set)
-                and r not in cooling and r.split("/", 1)[0] not in blocked]
+                and r not in cooling and r not in gone and r.split("/", 1)[0] not in blocked]
         if pool:
             model, why = S._pick_refiner(pool, fallback="参加していないモデルの最上位")
         else:

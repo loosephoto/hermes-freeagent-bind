@@ -86,7 +86,7 @@ def kb_wikidata(query: str, lang: str = "ja", limit: int = 3) -> dict:
                             ref_ids.add(value["id"])
                         elif "time" in value:
                             rows.append({"property": prop, "label": label,
-                                         "value": value["time"].lstrip("+")[:10]})
+                                         "value": S.as_str(value["time"]).lstrip("+").split("T", 1)[0]})
                         elif "text" in value:
                             rows.append({"property": prop, "label": label, "value": value["text"]})
                     elif value is not None:

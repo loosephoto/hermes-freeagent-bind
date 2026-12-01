@@ -9,9 +9,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 import time
 
 from . import server as S  # noqa: E402
+
+_ADMIT_LOCK = threading.Lock()
 
 ADMIT_MODES = ("off", "observe", "auto")
 
@@ -202,6 +205,23 @@ def _admit_load(limit: int = ADMIT_LOG_READ_MAX) -> list[dict]:
     return rows
 
 
+def _admit_append_unlocked(path: str, rows: list[dict]) -> None:
+    if not rows:
+        return
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        try:
+            if os.path.getsize(path) > S._ADMIT_MAX_BYTES:
+                os.replace(path, path + ".1")
+        except OSError:
+            pass
+        with open(path, "a", encoding="utf-8", newline="\n") as fh:
+            for row in rows:
+                fh.write(S._dumps(row) + "\n")
+    except OSError:
+        pass
+
+
 def _admit_append(rows: list[dict]) -> None:
     """追記する（プロセスの外とも直列化する。既存の台帳と同じ型）。
 
@@ -211,16 +231,12 @@ def _admit_append(rows: list[dict]) -> None:
     if not rows:
         return
     path = _admit_log_path()
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with S._file_lock(path):
-        try:
-            if os.path.getsize(path) > S._ADMIT_MAX_BYTES:
-                os.replace(path, path + ".1")
-        except OSError:
-            pass
-        with open(path, "a", encoding="utf-8") as fh:
-            for row in rows:
-                fh.write(S._dumps(row) + "\n")
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    except OSError:
+        return
+    with _ADMIT_LOCK, S._file_lock(path):
+        _admit_append_unlocked(path, rows)
 
 
 def _admit_report(args: dict) -> dict:
@@ -311,48 +327,51 @@ def tool_admit(args: dict) -> dict:
                                 "advice": f"{ADMIT_MAX_TRIGGERS} 件以下に分割してください",
                                 "fallback_tools": []}}
 
-    known = {_admit_key(r): r for r in _admit_load()}
+    path = _admit_log_path()
     decisions: list[dict] = []
     fresh: list[dict] = []
     counts = {"accept": 0, "would_accept": 0, "ignored": 0, "replayed": 0, "errors": 0}
     needs: list[str] = []
-    for item in raw:
-        if not isinstance(item, dict):
-            counts["errors"] += 1
-            decisions.append({"error": "trigger はオブジェクトである必要があります"})
-            continue
-        trigger_id = S.as_str(item.get("trigger_id")).strip()
-        source = S.as_str(item.get("source")).strip()
-        if not trigger_id or not source:
-            counts["errors"] += 1
-            decisions.append({"trigger_id": trigger_id, "source": source,
-                              "error": "source と trigger_id は必須です（冪等性の手がかりになる）"})
-            continue
-        key = _admit_key(item)
-        previous = known.get(key)
-        if previous:
-            counts["replayed"] += 1
-            decisions.append({**{k: previous.get(k) for k in
-                                 ("trigger_id", "source", "thread", "actor", "disposition",
-                                  "strength", "basis")},
-                              "replayed": True, "needs_assessment": False,
-                              "mandate": previous.get("mandate")})
-            continue
-        gate = _admit_gate(policy, item)
-        disposition, why = _admit_disposition(gate["strength"], policy["accept_mode"])
-        mandate = _admit_mandate(policy, item, gate["strength"])
-        row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "trigger_id": trigger_id,
-               "source": source, "thread": S.as_str(item.get("thread")),
-               "trigger": S.as_str(item.get("trigger_id")), "actor": S.as_str(item.get("actor")),
-               "kind": S.as_str(item.get("kind"), "mention"),
-               "disposition": disposition, "strength": gate["strength"], "basis": gate["basis"],
-               "why": why, "policy_version": policy["version"], "mandate": mandate}
-        counts[disposition] += 1
-        if disposition == "would_accept":
-            needs.append(trigger_id)
-        decisions.append(row)
-        fresh.append(row)
-    _admit_append(fresh)
+    with _ADMIT_LOCK, S._file_lock(path):
+        known = {_admit_key(r): r for r in _admit_load()}
+        for item in raw:
+            if not isinstance(item, dict):
+                counts["errors"] += 1
+                decisions.append({"error": "trigger はオブジェクトである必要があります"})
+                continue
+            trigger_id = S.as_str(item.get("trigger_id")).strip()
+            source = S.as_str(item.get("source")).strip()
+            if not trigger_id or not source:
+                counts["errors"] += 1
+                decisions.append({"trigger_id": trigger_id, "source": source,
+                                  "error": "source と trigger_id は必須です（冪等性の手がかりになる）"})
+                continue
+            key = _admit_key(item)
+            previous = known.get(key)
+            if previous:
+                counts["replayed"] += 1
+                decisions.append({**{k: previous.get(k) for k in
+                                     ("trigger_id", "source", "thread", "actor", "disposition",
+                                      "strength", "basis")},
+                                  "replayed": True, "needs_assessment": False,
+                                  "mandate": previous.get("mandate")})
+                continue
+            gate = _admit_gate(policy, item)
+            disposition, why = _admit_disposition(gate["strength"], policy["accept_mode"])
+            mandate = _admit_mandate(policy, item, gate["strength"])
+            row = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "trigger_id": trigger_id,
+                   "source": source, "thread": S.as_str(item.get("thread")),
+                   "trigger": S.as_str(item.get("trigger_id")), "actor": S.as_str(item.get("actor")),
+                   "kind": S.as_str(item.get("kind"), "mention"),
+                   "disposition": disposition, "strength": gate["strength"], "basis": gate["basis"],
+                   "why": why, "policy_version": policy["version"], "mandate": mandate}
+            counts[disposition] += 1
+            if disposition == "would_accept":
+                needs.append(trigger_id)
+            decisions.append(row)
+            fresh.append(row)
+            known[key] = row
+        _admit_append_unlocked(path, fresh)
 
     return {
         "action": "evaluate", "policy_version": policy["version"],

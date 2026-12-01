@@ -95,7 +95,7 @@ if __package__ in (None, ""):
 # ================================================================ §0 定数・設定
 
 SERVER_NAME = "hermes-freeagent-bind"
-SERVER_VERSION = "0.55.0"
+SERVER_VERSION = "0.55.1"
 
 # クライアントが提示した版をそのまま返す（交渉）。自前実装で版を固定すると、新しい版を提示する
 # クライアント（例: Hermes の MCP クライアントは 2025-11-25）が接続直後に tools/list を cancel
@@ -113,15 +113,19 @@ def negotiate_protocol(offered: str) -> str:
 
 def _env_float(name: str, default: float) -> float:
     try:
-        return float(os.environ.get(name, "") or default)
-    except (TypeError, ValueError):
+        val = float(os.environ.get(name, "") or default)
+        return val if math.isfinite(val) else default
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
 def _env_int(name: str, default: int) -> int:
     try:
-        return int(float(os.environ.get(name, "") or default))
-    except (TypeError, ValueError):
+        val = float(os.environ.get(name, "") or default)
+        if not math.isfinite(val):
+            return default
+        return int(val)
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
@@ -273,11 +277,17 @@ def state_dir() -> str:
 def _debug(kind: str, payload) -> None:
     if not DEBUG_LOG:
         return
+    scrub = globals().get("scrub_secrets")
     try:
         raw = _dumps(payload)
-        trimmed = payload if len(raw) <= 4000 else raw[:4000]
+        if callable(scrub):
+            raw, _ = scrub(raw)
+        trimmed = json.loads(raw) if len(raw) <= 4000 else raw[:4000]
     except Exception:
-        trimmed = repr(payload)[:4000]
+        text = repr(payload)
+        if callable(scrub):
+            text, _ = scrub(text)
+        trimmed = text[:4000]
     entry = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "kind": str(kind),
@@ -285,7 +295,8 @@ def _debug(kind: str, payload) -> None:
     }
     try:
         with _DEBUG_LOCK:
-            with open(DEBUG_LOG, "a", encoding="utf-8") as fh:
+            os.makedirs(os.path.dirname(DEBUG_LOG) or ".", exist_ok=True)
+            with open(DEBUG_LOG, "a", encoding="utf-8", newline="\n") as fh:
                 fh.write(_dumps(entry) + "\n")
     except Exception:
         pass
@@ -590,7 +601,7 @@ def note_confidence(ref: str, conf, flipped: bool) -> None:
             if flipped:
                 row["flipped"] = as_int(row.get("flipped"), 0, 0, 10 ** 9) + 1
             slot["updated_at"] = now_ts()
-            os.makedirs(os.path.dirname(path), exist_ok=True)
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
             _atomic_write(path, _dumps(data))
     except OSError:
         pass
@@ -723,13 +734,14 @@ def _sweep_stale_tmp(path: str, *, min_age_s: float = 60.0) -> int:
     走査は**同じディレクトリにつき `_SWEEP_INTERVAL_S` に 1 回**（毎回 listdir しない）。
     """
     directory = os.path.dirname(path) or "."
+    base = os.path.basename(path)
+    sweep_key = f"{directory}\0{base}"
     with _SWEEP_LOCK:
-        last = _SWEEP_LAST.get(directory)
+        last = _SWEEP_LAST.get(sweep_key)
         now = time.monotonic()
         if last is not None and now - last < _SWEEP_INTERVAL_S:
             return 0
-        _SWEEP_LAST[directory] = now
-    base = os.path.basename(path)
+        _SWEEP_LAST[sweep_key] = now
     removed = 0
     try:
         now = time.time()
@@ -751,16 +763,27 @@ def _sweep_stale_tmp(path: str, *, min_age_s: float = 60.0) -> int:
 
 def _atomic_write(path: str, text: str) -> bool:
     _sweep_stale_tmp(path)
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, path)
-        return True
+        delay = 0.01
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                return True
+            except PermissionError:
+                if os.name != "nt" or attempt == 4:
+                    raise
+                time.sleep(delay)
+                delay *= 2
+        return False
     except OSError:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
         return False
 
 
@@ -794,8 +817,14 @@ def _file_lock(path: str, timeout: float = 10.0):
     handle = None
     acquired = False
     try:
-        os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
-        handle = open(lock_path, "a+b")
+        try:
+            os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
+            handle = open(lock_path, "a+b")
+        except OSError:
+            handle = None
+        if handle is None:
+            yield False
+            return
         try:
             if handle.seek(0, os.SEEK_END) == 0:
                 handle.write(b"\0")
@@ -2045,10 +2074,21 @@ def _stdio_progress_maker(token=None):
 
 
 def _dispatch_batch(items: list) -> None:
-    """JSON-RPC batch を 1 行の response array として返す。通知には応答しない。"""
+    """JSON-RPC batch を 1 行の response array として返す。サーバー起点通知は個別行で送る。"""
     replies = []
+    notes = []
     for item in items:
-        replies.extend(_replies_for(item))
+        for reply in _replies_for(item):
+            if isinstance(reply, dict) and "id" in reply:
+                replies.append(reply)
+            else:
+                notes.append(reply)
+    for note in notes:
+        _debug("out", note)
+        with WRITE_LOCK:
+            write_line(_dumps(note))
+    if replies:
+        _debug("out", replies)
     _emit(replies)
 
 
@@ -2115,8 +2155,8 @@ HTTP_DEFAULT_HOST = "127.0.0.1"
 HTTP_DEFAULT_PORT = 8765
 HTTP_DEFAULT_PATH = "/mcp"
 HTTP_SESSION_HEADER = "mcp-session-id"
-HTTP_SESSION_TTL = _env_float("FREEAGENT_HTTP_SESSION_TTL", 1800.0)
-HTTP_SSE_KEEPALIVE = _env_float("FREEAGENT_HTTP_KEEPALIVE", 15.0)
+HTTP_SESSION_TTL = max(1.0, _env_float("FREEAGENT_HTTP_SESSION_TTL", 1800.0))
+HTTP_SSE_KEEPALIVE = max(1.0, _env_float("FREEAGENT_HTTP_KEEPALIVE", 15.0))
 HTTP_MAX_BODY = max(65536, _env_int("FREEAGENT_HTTP_MAX_BODY", 4 * 1024 * 1024))
 HTTP_MAX_SESSIONS = max(1, _env_int("FREEAGENT_HTTP_MAX_SESSIONS", 64))
 

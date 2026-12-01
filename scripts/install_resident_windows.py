@@ -1492,6 +1492,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--proxy-task-name", default=DEFAULT_PROXY_TASK_NAME)
     parser.add_argument("--interval-minutes", type=int, default=DEFAULT_INTERVAL_MINUTES)
     args = parser.parse_args(argv)
+    for flag, val in (("--port", args.port), ("--proxy-port", args.proxy_port)):
+        if not (1 <= val <= 65535):
+            sys.stderr.write("[install_resident_windows] %s は 1〜65535 の整数にしてください: %s\n" % (flag, val))
+            return 2
 
     cfg = build_config(args.hermes_home, args.repo, args.host, args.port,
                        args.python, args.pythonw, args.startup_dir,
@@ -1515,9 +1519,8 @@ def main(argv: list[str] | None = None) -> int:
         _env_path = cfg["paths"]["service_env"]
         print("[%s] %s (%d bytes)" % ("exists" if os.path.exists(_env_path) else "new",
                                       _env_path, len(render_service_env(cfg).encode("utf-8"))))
-        if not args.write:
-            print("\n(表示のみ。--write で生成します)")
-            return 0
+        print("\n(表示のみ。--write で生成します)")
+        return 0
 
     if args.write:
         for line in write_plan(plan, force=args.force):
@@ -1526,7 +1529,7 @@ def main(argv: list[str] | None = None) -> int:
         if os.path.exists(_env_path):
             print("skipped (exists): %s" % _env_path)
         else:
-            os.makedirs(os.path.dirname(_env_path), exist_ok=True)
+            os.makedirs(os.path.dirname(_env_path) or ".", exist_ok=True)
             with open(_env_path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(render_service_env(cfg))
             print("wrote: %s" % _env_path)

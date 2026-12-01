@@ -49,7 +49,9 @@ def _nvd_cvss(metrics: dict) -> tuple[str, str]:
             data = raw_data if isinstance(raw_data, dict) else {}
             raw_score = data.get("baseScore")
             # NVD の baseScore は**数値**で来る（`as_str` は文字列以外を落とすので型で分ける）。
-            score = str(raw_score) if isinstance(raw_score, (int, float)) else S.as_str(raw_score)
+            score = (str(raw_score)
+                     if (isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool))
+                     else S.as_str(raw_score))
             if score:
                 severity = S.as_str(data.get("baseSeverity")) or S.as_str(
                     metric.get("baseSeverity") if isinstance(metric, dict) else "")
@@ -69,12 +71,16 @@ def kb_nvd(query: str, limit: int = 5) -> dict:
                          "脆弱性を調べるなら英語の語（sql injection 等）か CVE 番号で引いてください"}
 
     def produce() -> dict:
-        params = {"keywordSearch": " ".join(query.split()), "resultsPerPage": limit}
+        cve_match = re.search(r"\b(CVE-\d{4}-\d{4,7})\b", query, re.I)
+        if cve_match:
+            params = {"cveId": cve_match.group(1).upper()}
+        else:
+            params = {"keywordSearch": " ".join(query.split()), "resultsPerPage": limit}
         url = NVD_API + "?" + urllib.parse.urlencode(params)
         headers = {"apiKey": NVD_API_KEY} if NVD_API_KEY else None
         data, err = S._kb_new_json(url, NVD_INTERVAL, budget_key=NVD_BUDGET, extra_headers=headers)
         if err:
-            if "403" in err or "404" in err:
+            if err.startswith(("HTTP 403", "HTTP 404")):
                 return {"source": "nvd",
                         "error": "NVD がこのリクエストを受け付けませんでした（" + err[:80] + "）。"
                                  "キーを設定する場合は FREEAGENT_NVD_API_KEY を使ってください"}

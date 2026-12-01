@@ -2094,6 +2094,7 @@ python scripts/apply_proactive.py --remove-snippet '<アクティブプロファ
 | `FREEAGENT_TRACE_MAX_BYTES` | 5000000 | トレースファイルの最大サイズ（バイト） |
 | `FREEAGENT_ADMIT_MAX_BYTES` | 5000000 | 受付ログ（`admission.jsonl`）の最大サイズ（バイト）。超過で `.1` へ退避（traces と同じ型） |
 | `FREEAGENT_DIAG_MAX_LINES` | 20000 | `freeagent_diagnose` が読むトレースの行数上限（末尾から。絞った件数は `notes` に出ます） |
+| `FREEAGENT_DIAG_PROD_MIN` | 10 | `freeagent_diagnose` で本番チャネル（`tool`）だけで `advice` を決めるための最小件数 |
 | `FREEAGENT_TRACE` / `FREEAGENT_STATS` / `FREEAGENT_COOLDOWN` | 1 | トレース・品質統計・クールダウンの記録 |
 | `FREEAGENT_DEBUG_LOG` | 空 | 指定パスへ stdio の送受信を JSONL（`{"ts","kind","payload"}`）で 1 行ずつ追記（クライアント互換の切り分け用） |
 | `FREEAGENT_CONTENT_FORMAT` | `plain` | `markdown`（または `md`）で高密度ツール（`models` / `panel` / `consult` / `diagnose`）の `content` を Markdown 見出し・表で出力（v0.55.0） |
@@ -2197,7 +2198,7 @@ python scripts/apply_proactive.py --remove-snippet '<アクティブプロファ
 | `FREEAGENT_THOUGHTS_PATH` | `thoughts.json`（思考台帳・TTL と上限つき。**知識は蓄積しない**） |
 | `FREEAGENT_QUOTA_PATH` | `quota.json`（宣言した提供元の RPM/RPD/TPM/TPD 使用量） |
 
-`model_catalog.json`（**モデル一覧のプロセス間キャッシュ**・SPEC §4.4）と `admit_policy.json` / `admission.jsonl`（`freeagent_admit` の受付ポリシーと認可記録・SPEC §6.32）は `FREEAGENT_STATE_DIR` 直下に固定で、パスを上書きする変数はありません（一覧キャッシュは `FREEAGENT_CATALOG_CACHE=0` で無効化）。
+`model_catalog.json`（**モデル一覧のプロセス間キャッシュ**・SPEC §4.4）、`confidence_calibration.json`（`consult(debate_depth=deep)` の確信度帯ごとの立場変更率・SPEC §6.52）、`admit_policy.json` / `admission.jsonl`（`freeagent_admit` の受付ポリシーと認可記録・SPEC §6.32）は `FREEAGENT_STATE_DIR` 直下に固定で、パスを上書きする変数はありません（一覧キャッシュは `FREEAGENT_CATALOG_CACHE=0` で無効化）。
 
 ---
 

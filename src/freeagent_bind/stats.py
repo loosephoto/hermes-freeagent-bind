@@ -178,7 +178,10 @@ def _stats_save() -> bool:
         with _STATS_LOCK:
             models = _stats_prune(copy.deepcopy(S._STATS["models"]), now)
         payload = {"version": 1, "models": models}
-        return S._atomic_write(path, S._dumps(payload))
+        ok = S._atomic_write(path, S._dumps(payload))
+        if ok:
+            S._STATS_MTIME = S._file_mtime(path)
+        return ok
 
 
 GONE_TTL_S = max(0.0, S._env_float("FREEAGENT_GONE_TTL_H", 24.0) * 3600.0)
@@ -266,16 +269,17 @@ def classify_error(err: str) -> str:
     if ("timeout" in t or "timed out" in t or "時間切れ" in raw_err
             or "締め切り" in raw_err or "並列実行の予算" in raw_err or "予算を使い切った" in raw_err):
         return "timeout"
-    if "404" in t or "410" in t or "gone" in t:
-        return "gone"
-    if "401" in t or "403" in t or "unauthor" in t or "forbidden" in t:
-        return "auth"
     if "5" == t[:1] and t[1:2].isdigit():
         return "server"
     # 自前のエラー文字列は "HTTP 503: ..." の形なので、**先頭が 5 かの判定だけでは拾えない**（実測:
     # classify_error("HTTP 503") が other に落ち、5xx が統計上「その他」に混ざっていた）。
+    # 404/410/401/403 より先に 5xx を判定し、500 本文中のリクエストID等に誤爆させない。
     if "http" in t and re.search(r"\b5\d\d\b", t):
         return "server"
+    if re.search(r"\b(?:404|410)\b", t) or "gone" in t:
+        return "gone"
+    if re.search(r"\b(?:401|403)\b", t) or "unauthor" in t or "forbidden" in t:
+        return "auth"
     # "HTTP 500: ... Authorization<Bearer> was not found" 等が gone に化けないよう 5xx/auth 判定の後で見る。
     if "not found" in t:
         return "gone"
@@ -294,6 +298,9 @@ def is_env_failure(err: str) -> bool:
     """接続不可・タイムアウト等（＝モデルの成績ではない失敗）かどうか。"""
     low = (err or "").lower()
     if not low:
+        return False
+    # 明示的な HTTP 504 (Gateway Timeout) は上流の 5xx 応答としてモデル統計/トレースへ記録する。
+    if re.search(r"\bhttp\s+504\b|\bstatus\s*[:=]?\s*504\b", low):
         return False
     if any(sign in low for sign in _ENV_FAILURE_SIGNS):
         return True

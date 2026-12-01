@@ -42,8 +42,8 @@ def kb_mdn(query, limit=5, lang=""):
             mdn_url = S.as_str(row.get("mdn_url"))
             if not title or not mdn_url:
                 continue
-            if not mdn_url.startswith("http"):
-                mdn_url = "https://developer.mozilla.org" + mdn_url
+            if not mdn_url.startswith(("http://", "https://")):
+                mdn_url = urllib.parse.urljoin("https://developer.mozilla.org/", mdn_url)
             summary = S._plain_text(S.as_str(row.get("summary")), 400)
             items.append({"title": title, "url": mdn_url, "summary": summary,
                           "slug": S.as_str(row.get("slug")),

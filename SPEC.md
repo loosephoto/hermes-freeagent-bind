@@ -61,6 +61,8 @@
 | `sessions.json` | 進行中の相談（問い・ラウンド・メインの回答） | 消えると往復が切れる（TTL 1 時間） |
 | `thoughts.json` | 進行中の思考台帳（思考・計画・分岐の状態・改訂の印・仮説の状態・見積りの履歴・検証結果・代替案） | 消えると思考の連鎖が切れる（TTL 2 時間・台帳 32 件・1 台帳 24 思考） |
 | `provider_auth.json` | 認証で失敗したプロバイダ（15 分・自動選抜から外す） | 消えてよい（次の 403 で再記録） |
+| `provider_credit.json` | クレジット枯渇（402）を起こしたプロバイダ（15 分・自動選抜から外す） | 消えてよい（次の 402 で再記録） |
+| `confidence_calibration.json` | `consult(debate_depth=deep)` の確信度帯ごとの立場変更率（§6.52） | 消えると較正の履歴が初期化 |
 | `model_catalog.json` | プロバイダ別のモデル一覧（TTL 600 秒・§4.4） | 消えてよい（次の選抜で取り直す。**プロセスをまたいで温かくするためだけ**のキャッシュ） |
 | `quota.json` | 宣言した提供元の RPM/RPD/TPM/TPD 使用量（UTC 境界・§3.5） | 消えると当日のカウントが 0 に戻る（宣言が無ければ作らない） |
 | `admit_policy.json` / `admission.jsonl` | 外部依頼の受付ポリシーと認可・報告の記録（§6.32） | 消えると過去の trigger の冪等 replay が効かなくなる |
@@ -2865,6 +2867,17 @@ CI の ubuntu 3 ジョブだけ赤**になった。mtime は「unit のほうが
 - **高密度ツールの条件付き Markdown 出力（`rendering.py`）**: `FREEAGENT_CONTENT_FORMAT=markdown`（または `md`）のとき `_render_models` / `_render_panel` / `_render_consult` / `_render_diagnose` をエスケープ済み Markdown 見出し・表で出力（既定 `plain` で既存互換を維持）。
 
 **検証**: `tests/test_md_json_processing.py`（10 件）を追加し、全オフライン回帰 1,464 件 OK（1 skip）・`check_integrity`（version=0.55.0）・`compileall`・`smoke_stdio`・`smoke_http`・`check_offline` 全通過を確認。
+
+### 6.72 包括監査・不具合修正と堅牢化（v0.55.1）
+
+全モジュール（パーサ・Markdown 描画・ナレッジ選定/レート制御/個別ソース・秘匿情報・状態保存・カタログ・並列制御・HTTP トランスポート・各種ツール・採点・常駐インストーラ/検証スクリプト）に対する監査で検出された不具合・境界条件を修正した。
+
+- **パーサ・Markdown・テキスト抽出**: `wikipedia` プレーンテキスト抽出での不等号/`<script>` 記述欠落防止と完全一致救済、`jsonutil.extract_object` の `str` 防御と先頭 `{}` スキップ、`_html_to_markdown`/`_open_metadata_text`/`_plain_text` の本文除去・切り詰め前 `@` 検査修正、`_json_confidence`/`parse_review`/`parse_compliance`/`parse_verdict`/`parse_alternatives` の堅牢化、`rendering.py` の Markdown エスケープ（`\\` 先行処理）と各種サマリ列補完。
+- **ナレッジ選定・レート制御・ソース**: `route_sources` の日本語隣接 ASCII 語境界（`_AB`/`_AE`）、`terraform`/`cinii`/`ia`/歴史 `manual`/Wikipedia 言語判定改善、`_kb_cached` と `_kb_rate_reserve_slot` の同期修正、個別ソース（`swh`/`osv`/`ietf`/`nvd`/`wikidata`/`crossref`/`npm`/`mdn`/`hn`/`zbmath`/`openreview`）のエンコード・型・HTTP 境界修正。
+- **セキュリティ・状態管理・カタログ・並列実行**: `caller.py` の秘匿マスク拡充と失敗状態管理、`server.py`（`_env_float`/`_env_int`/`_debug`/`_atomic_write`/`_file_lock`/`_sweep_stale_tmp`）の防御強化、`stores.py`/`stats.py`/`quota.py` の mtime 同期とエラー分類修正、`catalog.py`/`provider_specs.py`/`parallel.py` のスレッド安全・空キーヘッダ抑止・`bool`/`inf`/`nan` 防御・事前キャンセル追跡。
+- **HTTP・ツール・採点・スクリプト・テスト隔離**: `transport_http.py` の Origin/Host/`Content-Length`/チャンク転送/空バッチ/SSE 終了制御、`diagnostics.py`/`admission.py`/`answers.py`/`grading.py` の各種不具合修正、`install_resident*.py`/`verify_resident.py`/`check_integrity.py` の境界修正、`test_resident_v0521.py` の一時 `startup_dir` 隔離。
+
+**検証**: `tests/test_audit_v0551_fixes.py`（12 件）を追加し、`check_integrity`（`version=0.55.1`）・`compileall`・`smoke_stdio`・`smoke_http`・`check_offline` 全通過、`unittest`（1,476 件中 1,471 pass / 1 skip、残余 4 件は Windows サンドボックスの `cscript.exe` 制限による既存テスト失敗）を確認。
 
 ## 12. 検証
 

@@ -88,6 +88,8 @@ def _cooldown_save() -> bool:
                     merged[ref] = entry
         merged = _cooldown_prune(merged, now)
         ok = S._atomic_write(path, S._dumps({"version": 1, "saved_at": now, "cooldowns": merged}))
+        if ok:
+            S._COOLDOWN_MTIME = S._file_mtime(path)
         with _COOLDOWN_LOCK:
             _COOLDOWN.clear()
             _COOLDOWN.update(merged)
@@ -306,6 +308,8 @@ _CREDIT: dict[str, dict] = {}
 
 _CREDIT_LOADED = False
 
+_CREDIT_MTIME: float | None = None
+
 _CREDIT_LOCK = threading.Lock()
 
 
@@ -323,21 +327,37 @@ def _credit_prune(entries: dict, now: float) -> dict:
 
 
 def _ensure_credit_loaded() -> None:
-    global _CREDIT_LOADED
+    global _CREDIT_LOADED, _CREDIT_MTIME
+    path = credit_path()
+    mtime = S._file_mtime(path)
     if _CREDIT_LOADED:
+        if mtime is None:
+            return
+        if _CREDIT_MTIME is not None and abs(mtime - _CREDIT_MTIME) < 1e-6:
+            return
+        with _CREDIT_LOCK:
+            if _CREDIT_MTIME is not None and abs(mtime - _CREDIT_MTIME) < 1e-6:
+                return
+            data = S._load_json(path, None)
+            if isinstance(data, dict) and isinstance(data.get("providers"), dict):
+                _CREDIT.clear()
+                _CREDIT.update(_credit_prune(data["providers"], S.now_ts()))
+                _CREDIT_MTIME = mtime
         return
     with _CREDIT_LOCK:
         if _CREDIT_LOADED:
             return
-        data = S._load_json(credit_path(), {})
+        data = S._load_json(path, {})
         saved = data.get("providers") if isinstance(data, dict) else None
         if isinstance(saved, dict):
             _CREDIT.update(_credit_prune(saved, S.now_ts()))
         _CREDIT_LOADED = True
+        _CREDIT_MTIME = mtime if mtime is not None else _CREDIT_MTIME
 
 
 def _credit_save() -> bool:
     """メモリの内容をファイルへ書く（他プロセスの項目と期限の長い方を残す）。"""
+    global _CREDIT_LOADED, _CREDIT_MTIME
     path = credit_path()
     with S._file_lock(path):
         with _CREDIT_LOCK:
@@ -352,8 +372,13 @@ def _credit_save() -> bool:
             merged = _credit_prune(merged, now)
             ok = S._atomic_write(path, S._dumps({"version": 1, "saved_at": now, "providers": merged}))
             if ok:
+                global _CREDIT_LOADED, _CREDIT_MTIME
                 _CREDIT.clear()
                 _CREDIT.update(merged)
+                _CREDIT_LOADED = True
+                _CREDIT_MTIME = S._file_mtime(path)
+                _CREDIT_LOADED = True
+                _CREDIT_MTIME = S._file_mtime(path)
         return ok
 
 
@@ -390,8 +415,11 @@ def clear_provider_credit(provider: str) -> None:
             merged = _credit_prune(merged, now)
             ok = S._atomic_write(path, S._dumps({"version": 1, "saved_at": now, "providers": merged}))
             if ok:
+                global _CREDIT_LOADED, _CREDIT_MTIME
                 _CREDIT.clear()
                 _CREDIT.update(merged)
+                _CREDIT_LOADED = True
+                _CREDIT_MTIME = S._file_mtime(path)
 
 
 def provider_credit_blocked(provider: str) -> dict | None:

@@ -83,7 +83,7 @@ def kb_zbmath(query: str, limit: int = 5) -> dict:
         data, err = S._kb_new_json(ZBMATH_API + "?" + urllib.parse.urlencode(params),
                                    ZBMATH_INTERVAL, budget_key=ZBMATH_BUDGET)
         if err:
-            if "404" in err:
+            if err.startswith("HTTP 404"):
                 return {"source": "zbmath",
                         "error": "zbMATH に該当がありません（404 Entry not found。英語の語で引いてください）"}
             return {"source": "zbmath", "error": err}
@@ -112,12 +112,14 @@ def kb_zbmath(query: str, limit: int = 5) -> dict:
             if review:
                 facts.append("レビュー " + S._plain_text(review, 500))
             summary = S._plain_text("／".join(f for f in facts if f), 600)
+            contributors = row.get("contributors")
+            authors_raw = contributors.get("authors") if isinstance(contributors, dict) else []
             items.append({"title": S._plain_text(title, 300), "url": url, "summary": summary,
                           "identifier": ident, "kind": "math-literature",
                           "year": S.as_str(row.get("year")),
                           "summary_kind": "editorial_review" if review else "structured_metadata",
                           "authors": [S.as_str(a.get("name")) for a in
-                                      S._kb_array((row.get("contributors") or {}).get("authors"), "authors")
+                                      S._kb_array(authors_raw, "authors")
                                       if isinstance(a, dict) and S.as_str(a.get("name"))][:8],
                           "extra": {"doi": doi,
                                     "msc": [S.as_str(m.get("code")) for m in

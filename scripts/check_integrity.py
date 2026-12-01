@@ -85,10 +85,12 @@ def main() -> int:
     # server.py だけ見ると「(connect, read) が無い」と誤判定する・実測 1 件）。
     parts = [inspect.getsource(S)]
     pkg_dir = os.path.dirname(os.path.abspath(S.__file__))
-    for name in sorted(os.listdir(pkg_dir)):
-        if name.endswith(".py") and name != "server.py":
-            with open(os.path.join(pkg_dir, name), encoding="utf-8") as fh:
-                parts.append(fh.read())
+    for root, _, files in os.walk(pkg_dir):
+        for name in sorted(files):
+            full = os.path.join(root, name)
+            if name.endswith(".py") and os.path.abspath(full) != os.path.abspath(S.__file__):
+                with open(full, encoding="utf-8") as fh:
+                    parts.append(fh.read())
     src = "\n".join(parts)
     check("timeout=" in src, "外部 HTTP に timeout が指定されていません")
     check(re.search(r"\(\s*\d+(\.\d+)?\s*,\s*\d+(\.\d+)?\s*\)", src) is not None,
@@ -96,10 +98,13 @@ def main() -> int:
 
     # おまけ: 描画・ファイル書き込みの副作用が無いこと（読み取り専用ツールの担保）
     tree = ast.parse(src)
-    check(not any(isinstance(node, ast.Import) and
-                  any(alias.name in {"webbrowser", "tkinter"} for alias in node.names)
-                  for node in ast.walk(tree)),
-          "GUI を開く import が含まれています（stdio サーバーで開いてはいけません）")
+    gui_mods = {"webbrowser", "tkinter"}
+    has_gui = any(
+        (isinstance(node, ast.Import) and any(alias.name.split(".")[0] in gui_mods for alias in node.names))
+        or (isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] in gui_mods)
+        for node in ast.walk(tree)
+    )
+    check(not has_gui, "GUI を開く import が含まれています（stdio サーバーで開いてはいけません）")
 
     # 8. Linux systemd --user ユニットの WorkingDirectory= 検査（Issue #10: 引用符があると bad-setting）
     ir_path = os.path.join(ROOT, "scripts", "install_resident.py")

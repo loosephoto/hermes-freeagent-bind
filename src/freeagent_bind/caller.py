@@ -20,14 +20,17 @@ REDACT_SECRETS = S.as_flag(os.environ.get("FREEAGENT_REDACT_SECRETS", "1"))
 
 
 _SECRET_PATTERNS = [
-    (re.compile(r"\bsk-[A-Za-z0-9]{20,}\b"), "[REDACTED:sk]"),
-    (re.compile(r"\bghp_[A-Za-z0-9]{20,}\b"), "[REDACTED:ghp]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"), "[REDACTED:sk]"),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"), "[REDACTED:ghp]"),
     (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"), "[REDACTED:github_pat]"),
+    (re.compile(r"\bhf_[A-Za-z0-9]{20,}\b"), "[REDACTED:hf]"),
+    (re.compile(r"\bgsk_[A-Za-z0-9]{20,}\b"), "[REDACTED:groq]"),
+    (re.compile(r"\bnvapi-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"), "[REDACTED:nvidia]"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED:aws]"),
     (re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"), "[REDACTED:slack]"),
-    (re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b"), "[REDACTED:google]"),
+    (re.compile(r"\bAIza[0-9A-Za-z_\-]{35}(?![A-Za-z0-9_-])"), "[REDACTED:google]"),
     (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-]{16,}"), "Bearer [REDACTED]"),
-    (re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b"),
+    (re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_-])"),
      "[REDACTED:jwt]"),
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
      "[REDACTED:private-key]"),
@@ -40,7 +43,7 @@ def scrub_secrets(text: str, enabled: bool | None = None) -> tuple[str, int]:
     上流は外部の無料モデルなので、鍵が混ざったまま送ると取り消しが効かない。
     """
     if enabled is None:
-        enabled = REDACT_SECRETS
+        enabled = S.REDACT_SECRETS
     if not enabled or not text:
         return text, 0
     total = 0
@@ -106,6 +109,7 @@ def _candidates(ref: str, free_only: bool = True) -> list[str]:
     0.2 の未検証モデルの後ろに並んだ）。
     """
     cooling = S.cooling_refs()
+    gone = S.gone_refs()
     out = [ref] if ref and ref not in cooling else []
     if len(out) >= S._MAX_ATTEMPTS:
         return out[:S._MAX_ATTEMPTS]
@@ -115,7 +119,7 @@ def _candidates(ref: str, free_only: bool = True) -> list[str]:
     blocked |= {name for name in S.PROVIDER_SPECS if S.provider_credit_blocked(name)}
     ex_set = set(S.env_excluded_models())
     pool = [other for other in S.free_model_refs(free_only=free_only, chat_only=True)
-            if other != ref and other not in cooling and other not in out
+            if other != ref and other not in cooling and other not in gone and other not in out
             and not S._is_model_excluded(other, ex_set)
             and other.split("/", 1)[0] not in blocked]
     for other in S.diverse_order(S._order_for_selection(pool)):
@@ -401,14 +405,15 @@ def _call_model_uncached(ref: str, prompt: str, *, system: str = "", max_tokens:
                     continue
                 finish = S.as_str(result.get("finish_reason")) if isinstance(result, dict) else ""
                 why = "（finish_reason=length: 思考トークンで予算を使い切った）" if finish == "length" else ""
-                tried = f"・再試行 {bumped} も空" if max_tokens < S._EMPTY_RETRY_CAP else ""
+                retried = max_tokens < S._EMPTY_RETRY_CAP and _length_starved
+                tried = f"・再試行 {bumped} も空" if retried else ""
                 last_error = (f"空応答（{cand}）。max_tokens={max_tokens}{tried} を思考トークンで"
                               f"使い切った可能性があります{why}。max_tokens を増やすか、"
                               "FREEAGENT_MODEL_EXCLUDE で外してください")
                 # 失敗行にも **どの max_tokens で・何回目で** 空だったかを残す（v0.42.1）。
                 _fail_meta = dict(result) if isinstance(result, dict) else {}
-                _fail_meta.update({"max_tokens": bumped,
-                                   "retries": 1 if max_tokens < S._EMPTY_RETRY_CAP else 0})
+                _fail_meta.update({"max_tokens": bumped if retried else max_tokens,
+                                   "retries": 1 if retried else 0})
                 note_failure(cand, last_error, _fail_meta)
                 skipped.append(cand)
                 continue
@@ -426,8 +431,10 @@ def _call_model_uncached(ref: str, prompt: str, *, system: str = "", max_tokens:
         if quota_warnings:
             out["quota_accounting"] = "; ".join(quota_warnings)
         S.PROVIDER_GATE.note_success(c_provider)   # 枠が縮んでいたら 1 本ずつ戻す
-        S.clear_provider_auth(c_provider)   # 通ったら「認証で駄目」の記憶を消す
-        S.clear_provider_credit(c_provider)  # 通ったら「クレジット枯渇」の記憶も消す（チャージ後の復帰）
+        if S.provider_auth_blocked(c_provider):
+            S.clear_provider_auth(c_provider)   # 通ったら「認証で駄目」の記憶を消す
+        if S.provider_credit_blocked(c_provider):
+            S.clear_provider_credit(c_provider)  # 通ったら「クレジット枯渇」の記憶も消す（チャージ後の復帰）
         # 統計・トレースは**答えたモデル**に付ける（要求元に付けると、代替で答えた事実が消える）。
         S.observe_call(dict(out, ref=cand), kind, text)
         return out
@@ -652,7 +659,7 @@ class _CallCoalescer:
                 return value
             finally:
                 slot["event"].set()
-        if slot["event"].wait(self._wait_max or None):
+        if slot["event"].wait(self._wait_max):
             if slot["error"] is not None:
                 return dict(slot["error"], coalesced=True)
             value = copy.deepcopy(slot["value"])

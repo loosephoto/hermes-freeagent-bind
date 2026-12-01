@@ -74,7 +74,7 @@ def trace_call(kind: str, ref: str, ok: bool, *, error: str = "", served_by: str
     path = S.trace_path()
     try:
         with S._STATE_LOCK, S._file_lock(path):
-            os.makedirs(os.path.dirname(path), exist_ok=True)
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
             try:
                 if os.path.getsize(path) > _TRACE_MAX_BYTES:
                     os.replace(path, path + ".1")

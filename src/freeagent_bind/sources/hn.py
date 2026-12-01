@@ -55,7 +55,7 @@ def kb_hn(query: str, limit: int = 5, need_evidence: bool = False) -> dict:
             if not isinstance(row, dict):
                 raise ValueError("HN の hit はオブジェクトではありません")
             oid = S.as_str(row.get("objectID"))
-            title = S._plain_text(S.as_str(row.get("title") or row.get("story_title")), 300)
+            title = S._plain_text(S.as_str(row.get("title")).strip() or S.as_str(row.get("story_title")).strip(), 300)
             if not oid or not title:
                 continue
             body = S.as_str(row.get("comment_text") if is_comment else row.get("story_text"))

@@ -59,7 +59,7 @@ def _think_prompt(question: str, steps: list[dict], step: dict, row: dict | None
         parts.append(f"【検証対象の仮説 #{hyp}】\n{S.truncate(by_n[hyp].get('text') or '', 600)}")
     parts.append(f"【検証対象の思考 #{step.get('n')}{_think_step_label(step)}】\n"
                  f"{S.truncate(step.get('text') or '', 1200)}")
-    parts.append("上の形式（判定/反証/見落とし/確信度）だけで答えてください。")
+    parts.append("上の形式（JSON または 判定/反証/見落とし/確信度）だけで答えてください。")
     return "\n\n".join(parts)
 
 
@@ -376,15 +376,18 @@ def tool_think(args: dict) -> dict:
 
     alternatives = None
     if S.as_flag(args.get("propose_alternatives")):
-        alternatives = _think_alternatives(args, question, steps, step, preview, exclude=used)
-        if alternatives.get("error"):
-            alternatives.update({"session_id": sid_in or None})
-            return alternatives    # 状態を書かない（規約 21）
-        step["alternatives"] = alternatives
-        alt_served = [name for row in alternatives.get("answers", []) if isinstance(row, dict)
-                      for name in (row.get("model"), row.get("served_by"))
-                      if isinstance(name, str) and name]
-        used = list(dict.fromkeys(used + list(alternatives.get("models") or []) + alt_served))
+        if S.budget_expired():
+            notes.append("予算を使い切ったため代替案の取得を省略しました（思考・検証の記録は保持します）。")
+        else:
+            alternatives = _think_alternatives(args, question, steps, step, preview, exclude=used)
+            if alternatives.get("error"):
+                alternatives.update({"session_id": sid_in or None})
+                return alternatives    # 状態を書かない（規約 21）
+            step["alternatives"] = alternatives
+            alt_served = [name for row in alternatives.get("answers", []) if isinstance(row, dict)
+                          for name in (row.get("model"), row.get("served_by"))
+                          if isinstance(name, str) and name]
+            used = list(dict.fromkeys(used + list(alternatives.get("models") or []) + alt_served))
 
     # Merge and rotate against the latest history while holding the ledger lock.
     selected = verification is not None or alternatives is not None
@@ -500,18 +503,32 @@ def parse_alternatives(text, limit: int = 3, *, truncated: bool = False) -> list
     if isinstance(text, str) and "{" in text:
         obj = S._jsonutil.extract_object(text)
         if obj:
+            low_obj = {k.lower(): v for k, v in obj.items() if isinstance(k, str)}
             raw = None
             for key in ("alternatives", "代替案", "代替", "alternative"):
                 if key in obj:
                     raw = obj[key]
                     break
+                if key.lower() in low_obj:
+                    raw = low_obj[key.lower()]
+                    break
             if raw is not None:
-                items = [raw] if isinstance(raw, str) else (raw if isinstance(raw, list) else [])
+                if isinstance(raw, (str, dict)):
+                    items = [raw]
+                elif isinstance(raw, list):
+                    items = raw
+                else:
+                    items = []
                 out_json: list[str] = []
                 for item in items:
                     if isinstance(item, dict):
-                        val = next((str(item[k]).strip() for k in ("text", "alternative", "proposal", "summary", "代替")
-                                    if isinstance(item.get(k), str) and item[k].strip()), "")
+                        low_item = {k.lower(): v for k, v in item.items() if isinstance(k, str)}
+                        val = ""
+                        for k in ("text", "alternative", "proposal", "summary", "代替"):
+                            cand = item.get(k) if k in item else low_item.get(k.lower())
+                            if isinstance(cand, str) and cand.strip():
+                                val = cand.strip()
+                                break
                     elif isinstance(item, str):
                         val = item.strip()
                     else:
@@ -672,9 +689,9 @@ def _think_structure(args: dict, steps: list[dict], n: int, row: dict) -> tuple[
     old_retired = [p for p in (row.get("plan_retired") or []) if isinstance(p, dict)]
     if plan:
         # 差し替え後の plan で id を振り直す（実際のマージと同じ割当て）。
-        plan_now, _retired = S._plan_merge(old_plan, old_retired, plan)
+        plan_now, retired_now = S._plan_merge(old_plan, old_retired, plan)
     else:
-        plan_now = old_plan
+        plan_now, retired_now = old_plan, old_retired
     # `subgoal` の解決（§6.10）。**番号の解釈は 1 つだけ**にする:
     #   1) 現在の plan の**id**に一致 → その項目（同一性。差し替えをまたいでも不変）
     #   2) 現在の plan の**1 始まりの位置** → その項目（id が一致しない番号は位置として扱う）
@@ -692,7 +709,7 @@ def _think_structure(args: dict, steps: list[dict], n: int, row: dict) -> tuple[
         elif 1 <= sub_raw <= len(plan_now):
             sub = S.as_int(plan_now[sub_raw - 1].get("id"), 0, 0, 9999)
             sub_kind = "position"
-        elif any(S.as_int(p.get("id"), 0, 0, 9999) == sub_raw for p in old_retired):
+        elif any(S.as_int(p.get("id"), 0, 0, 9999) == sub_raw for p in retired_now):
             sub, sub_kind = sub_raw, "retired"
         else:
             return fail(f"subgoal={sub_raw} は計画にありません（計画 {len(plan_now)} 項目。"
@@ -774,7 +791,7 @@ def _think_alternatives(args: dict, question: str, steps: list[dict], step: dict
     if not refs:
         return S._no_models()
     prompt = _think_prompt(question, steps, step, row).rsplit("\n\n", 1)[0] + (
-        "\n\n上の道筋とは異なる代替の仮説・解法・道筋を「代替: …」の形式で最大3行だけ挙げてください。")
+        "\n\n上の道筋とは異なる代替の仮説・解法・道筋を、JSON または「代替: …」の形式で最大3案挙げてください。")
     # 既定 400 のまま: 予算を増やすと 1 体あたりの待ち時間と利用枠の消費が増える。
     # （proxy 経由の 10 秒接続タイムアウトという旧制約は 2026-10-04 の接続/読み取り分離で解消した。）
     # 打ち切り（truncated）で文の途中で切れた最後の案は parse_alternatives が捨てる（実測「代替: 親プロセスのコマン」）。

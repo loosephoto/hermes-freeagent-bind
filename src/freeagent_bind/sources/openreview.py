@@ -74,10 +74,10 @@ def kb_openreview(query: str, limit: int = 5) -> dict:
             {"term": " ".join(query.split()), "limit": limit, "source": "forum"})
         data, err = S._kb_new_json(url, OPENREVIEW_INTERVAL, budget_key=OPENREVIEW_BUDGET)
         if err:
-            if "400" in err:
+            if err.startswith("HTTP 400"):
                 return {"source": "openreview",
                         "error": "OpenReview は検索語を 1 文字以上要求します（400 ValidationError）"}
-            if "403" in err:
+            if err.startswith("HTTP 403"):
                 return {"source": "openreview",
                         "error": "OpenReview が自動アクセスにチャレンジを要求しました（403 ChallengeRequired）。"
                                  "時間を置くか、openreview 以外の学術ソースを使ってください"}

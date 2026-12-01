@@ -31,6 +31,12 @@ import sys
 import urllib.error
 import urllib.request
 
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+    except Exception:
+        pass
+
 DEFAULT_URL = "http://127.0.0.1:8790/mcp"
 DEFAULT_TOOL = "freeagent_models"
 DEFAULT_HARNESS = "hermes"
@@ -113,7 +119,11 @@ def _initialize_once(url: str, timeout: float, token: str, harness: str) -> tupl
         timeout=timeout, token=token, harness=harness,
     )
     init = _json_dict(body)
-    sid = (headers.get("Mcp-Session-Id") or headers.get("mcp-session-id") or "").strip()
+    sid = ""
+    for k, v in (headers or {}).items():
+        if isinstance(k, str) and k.lower() == "mcp-session-id":
+            sid = str(v or "").strip()
+            break
     return status, sid, init, body
 
 
@@ -163,13 +173,15 @@ def verify(url: str = DEFAULT_URL, tool: str = DEFAULT_TOOL, tool_args: dict | N
                       else f"isError={result.get('isError') if has_result else 'no-result'}")
             lines.append("tools/call : %s 失敗（%d 回目・HTTP %d・%s）"
                          % (tool, attempt, status, detail))
-            if attempt == 1 and status == 404:
-                # セッション失効（HTTP 404）の場合は initialize から張り直して再送する。
+            if attempt == 1:
+                # セッション失効（HTTP 404 または isError 等）の場合は initialize から張り直して 1 回だけ再送する。
                 re_status, re_sid, re_init, _ = _initialize_once(url, timeout, effective_token, harness)
                 if re_status == 200 and re_sid and re_init and "result" in re_init:
                     sid = re_sid
                     _post(url, _rpc("notifications/initialized", None, None), sid,
                           timeout=timeout, token=effective_token, harness=harness)
+                    continue
+                break
         lines.append("FAIL: 再送でも tools/call が成功しませんでした（常駐プロセスのログを確認してください）")
         return 1, lines
     finally:
@@ -190,6 +202,9 @@ def main(argv: list[str] | None = None) -> int:
         tool_args = json.loads(args.args) if args.args else {}
     except ValueError as exc:
         sys.stderr.write("--args は JSON で指定してください: %s\n" % exc)
+        return 2
+    if not isinstance(tool_args, dict):
+        sys.stderr.write("--args は JSON オブジェクトで指定してください\n")
         return 2
     code, lines = verify(url=args.url, tool=args.tool, tool_args=tool_args,
                          timeout=args.timeout, token=args.token, harness=args.harness)
