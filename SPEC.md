@@ -2879,6 +2879,24 @@ CI の ubuntu 3 ジョブだけ赤**になった。mtime は「unit のほうが
 
 **検証**: `tests/test_audit_v0551_fixes.py`（12 件）を追加し、`check_integrity`（`version=0.55.1`）・`compileall`・`smoke_stdio`・`smoke_http`・`check_offline` 全通過、`unittest`（1,476 件中 1,471 pass / 1 skip、残余 4 件は Windows サンドボックスの `cscript.exe` 制限による既存テスト失敗）を確認。
 
+### 6.73 JSON 処理の堅牢化と API 呼び出し障壁の解消（v0.55.2）
+
+LLM 応答や外部 API 応答の JSON 取り扱い、およびプロバイダ・知識 API 呼び出し時の実運用上の障壁を修正・強化した。
+
+- **JSON 抽出・復号の堅牢化（`jsonutil.py` / `tools_core.py` / `answers.py` / `think_tools.py`）**:
+  - `jsonutil.extract_object` を `strict=False`（文字列値内の生改行許容）・文字列リテラル外の末尾カンマ（`,}` / `,]`）自動救済・コードフェンス優先探索・`expected_keys` によるノイズ JSON スキップに対応。
+  - `jsonutil.dumps` の `_clean` に循環参照検出を追加し、無限再帰（`RecursionError`）ではなく `ValueError` とした。
+  - `jsonutil.loads_safe`・`_load_json`・`_calib_read`・`admission.py`・`quota.py`・`thoughts.py`・`transport_http.py`・`knowledge.py` で UTF-8 BOM（`utf-8-sig` / `\ufeff`）および `RecursionError` を防御。
+  - `DEBATE_SYSTEM` を JSON 優先＋行形式対応へ統一し、`parse_debate()`（JSON・Markdown 太字・箇条書き耐性）を `tools_core.py` に追加して `answers.py` の討論ラウンド解析へ適用。
+- **API 呼び出し障壁の解消（`provider_specs.py` / `caller.py` / `knowledge.py` / `server.py` / `stores.py`）**:
+  - `provider_http` と `hf_account_state` に既定 `User-Agent`（`KB_USER_AGENT`）を付与し、プロバイダ仕様の任意 `headers` マージに対応（`Python-urllib` 既定 UA による Cloudflare WAF 1010 / 403 ブロックを回避）。
+  - 共通の `_decode_http_body()` を追加し、`provider_http`・`hf_account_state`・`_call_once`（`HTTPError` 本文）・`kb_http`・`kb_json_keepalive` で `Content-Encoding: gzip / deflate` の自動展開と BOM 除去を統一。
+  - `_call_model_uncached` の同一呼び出し内で 401（認証失敗）/ 402（クレジット枯渇）を踏んだプロバイダを即座に `blocked_in_call` へ記録し、残りのフォールバック候補に並ぶ同プロバイダの別モデルへの無駄な連打を抑止。
+  - `_call_once` の `usage` 抽出で `input_tokens` / `output_tokens` へフォールバックし、`_extract_text` で `thinking` / `reasoning` パート除外・`text.value` 形式・レガシー `choices[0].text` に対応。
+  - `kb_http` の 429 再試行で残り壁時計予算（`remaining`）を `_urlopen` へ渡し、`kb_json_keepalive` にも `CERTIFICATE_VERIFY_FAILED` 時の `_refresh_ssl_context` 救済を追加。`stores.py::_credit_save` の重複代入を整理。
+
+**検証**: `tests/test_json_api_hardening.py`（13 件）を追加。
+
 ## 12. 検証
 
 ```bash

@@ -24,7 +24,12 @@ CONSULT_SYSTEM = (
 
 
 DEBATE_SYSTEM = (
-    "あなたは複数の立場を比較する補佐です。出力は必ず次の4行だけです。\n"
+    "あなたは複数の立場を比較する補佐です。JSON 1つ、または次の4行だけで答えてください。\n"
+    'JSON の例: {"position": "<あなたの立場を1文>", '
+    '"strongest_objection": "<自分と異なる立場への、最も強い反論を1〜2文>", '
+    '"response": "<その反論への応答を1〜2文>", '
+    '"unresolved": "<合意できずに残った点。無ければ なし>"}\n'
+    "行形式の例:\n"
     "立場: <あなたの立場を1文>\n"
     "最強の反論: <自分と異なる立場への、最も強い反論を1〜2文>\n"
     "応答: <その反論への応答を1〜2文>\n"
@@ -213,7 +218,12 @@ def parse_labeled(text: str) -> dict:
     """「結論/確信度/確認したい点」形式（JSON 優先・行ラベルへフォールバック）を構造化する。"""
     out = {"conclusion": "", "confidence": None, "question": "", "labels_found": 0}
     if isinstance(text, str) and "{" in text:
-        obj = S._jsonutil.extract_object(text)
+        obj = S._jsonutil.extract_object(
+            text,
+            expected_keys=("conclusion", "結論", "summary", "まとめ",
+                           "confidence", "確信度", "自信",
+                           "question", "questions", "メインに確認したい点", "確認したい点", "質問"),
+        )
         if obj:
             conc = _json_first(obj, "conclusion", "結論", "summary", "まとめ")
             if isinstance(conc, str) and conc.strip():
@@ -272,7 +282,10 @@ def parse_review(text: str) -> dict:
     """査読回答から重要度・指摘・軸を取る（JSON 優先・行ラベルへフォールバック）。"""
     out = {"severity": "", "findings": [], "axes": []}
     if isinstance(text, str) and "{" in text:
-        obj = S._jsonutil.extract_object(text)
+        obj = S._jsonutil.extract_object(
+            text,
+            expected_keys=("severity", "重要度", "重大度", "findings", "指摘", "axes", "軸"),
+        )
         if obj:
             sev_raw = _json_first(obj, "severity", "重要度", "重大度")
             if isinstance(sev_raw, str) and sev_raw.strip():
@@ -353,7 +366,10 @@ def parse_compliance(text: str) -> dict:
     """仕様適合の判定を取る（JSON 優先・行ラベルへフォールバック）。語彙外・名乗りなしは `unknown`。"""
     out = {"verdict": "", "findings": []}
     if isinstance(text, str) and "{" in text:
-        obj = S._jsonutil.extract_object(text)
+        obj = S._jsonutil.extract_object(
+            text,
+            expected_keys=("verdict", "compliance", "判定", "適合", "findings", "指摘"),
+        )
         if obj:
             v_raw = _json_first(obj, "verdict", "compliance", "判定", "適合")
             if isinstance(v_raw, str) and v_raw.strip():
@@ -434,7 +450,13 @@ def parse_verdict(text: str) -> dict:
     """検証者の「判定/反証/見落とし/確信度」を構造化する（JSON 優先・行ラベルへフォールバック）。"""
     out = {"verdict": "", "objection": "", "oversight": "", "confidence": None, "labels_found": 0}
     if isinstance(text, str) and "{" in text:
-        obj = S._jsonutil.extract_object(text)
+        obj = S._jsonutil.extract_object(
+            text,
+            expected_keys=("verdict", "判定", "assessment",
+                           "objection", "反証", "反論", "counterargument", "counter",
+                           "oversight", "見落とし", "抜け", "missing",
+                           "confidence", "確信度", "自信"),
+        )
         if obj:
             v_raw = _json_first(obj, "verdict", "判定", "assessment")
             if isinstance(v_raw, str) and v_raw.strip():
@@ -1058,6 +1080,44 @@ _EVIDENCE_ITEM_CHARS = max(0, min(2000, S._env_int("FREEAGENT_EVIDENCE_ITEM_CHAR
 _EVIDENCE_TOTAL_CHARS = max(0, min(20000, S._env_int("FREEAGENT_EVIDENCE_TOTAL_CHARS", 3200)))
 
 
+def parse_debate(text: str) -> dict:
+    """討論ラウンドの「立場/最強の反論/応答/未解決」を構造化する（JSON 優先・行ラベルへフォールバック）。"""
+    out = {"position": "", "strongest_objection": "", "response": "", "unresolved": ""}
+    if isinstance(text, str) and "{" in text:
+        obj = S._jsonutil.extract_object(
+            text,
+            expected_keys=("position", "立場", "strongest_objection", "objection", "最強の反論",
+                           "response", "rebuttal", "応答", "unresolved", "未解決"),
+        )
+        if obj:
+            found = False
+            for field, limit, keys in (
+                ("position", 300, ("position", "立場")),
+                ("strongest_objection", 400, ("strongest_objection", "objection", "最強の反論", "反論")),
+                ("response", 400, ("response", "rebuttal", "応答")),
+                ("unresolved", 400, ("unresolved", "未解決")),
+            ):
+                val = _json_str_or_list(_json_first(obj, *keys))
+                if val is not None:
+                    out[field] = S.truncate(val, limit)
+                    found = True
+            if found:
+                return out
+    labels: dict[str, str] = {}
+    for part in (text if isinstance(text, str) else "").splitlines():
+        if ":" in part or "：" in part:
+            key, value = re.split(r"[:：]", part, maxsplit=1)
+            norm_key = re.sub(r"^(?:[-*・•]|\d+[.)．、])\s*", "", key.strip()).strip("*_` ")
+            if norm_key and norm_key not in labels:
+                labels[norm_key] = value.strip().strip("* ")
+    out["position"] = S.truncate(labels.get("立場") or labels.get("position") or labels.get("Position") or "", 300)
+    out["strongest_objection"] = S.truncate(
+        labels.get("最強の反論") or labels.get("strongest_objection") or labels.get("Strongest objection") or "", 400)
+    out["response"] = S.truncate(labels.get("応答") or labels.get("response") or labels.get("Response") or "", 400)
+    out["unresolved"] = S.truncate(labels.get("未解決") or labels.get("unresolved") or labels.get("Unresolved") or "", 400)
+    return out
+
+
 EXPORTS = {
     "CONSULT_SYSTEM": CONSULT_SYSTEM,
     "DEBATE_SYSTEM": DEBATE_SYSTEM,
@@ -1090,6 +1150,7 @@ EXPORTS = {
     "_LABEL_OVERSIGHT": _LABEL_OVERSIGHT,
     "_is_no_answer": _is_no_answer,
     "parse_verdict": parse_verdict,
+    "parse_debate": parse_debate,
     "_no_models": _no_models,
     "_expand_models": _expand_models,
     "_select_or_error": _select_or_error,

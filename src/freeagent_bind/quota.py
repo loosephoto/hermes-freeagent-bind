@@ -281,11 +281,11 @@ def _quota_row(provider: str, now: float) -> dict:
 def _quota_read(path: str) -> dict:
     """`quota.json` の `providers` を読む（**ロックの内側で呼ぶ**）。"""
     try:
-        with open(path, "r", encoding="utf-8") as stream:
+        with open(path, "r", encoding="utf-8-sig") as stream:
             data = json.load(stream)
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise QuotaExhaustedError("クォータ状態を読めません。送信を中止しました") from exc
     rows = data.get("providers") if isinstance(data, dict) else None
     if not isinstance(rows, dict) or any(not isinstance(row, dict) for row in rows.values()):

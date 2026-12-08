@@ -62,9 +62,9 @@ def admit_policy() -> dict:
     if os.path.exists(path):
         loaded: object = {}
         try:
-            with open(path, encoding="utf-8") as fh:
+            with open(path, encoding="utf-8-sig") as fh:
                 loaded = json.loads(fh.read() or "{}")
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             loaded = {}
         if isinstance(loaded, dict):
             for key in ("accept_mode", "sources", "rules"):
@@ -198,7 +198,7 @@ def _admit_load(limit: int = ADMIT_LOG_READ_MAX) -> list[dict]:
     for line in lines:
         try:
             row = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(row, dict):
             rows.append(row)

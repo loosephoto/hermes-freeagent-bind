@@ -74,7 +74,7 @@ def _call_once(provider: str, model: str, prompt: str, system: str,
         body = ""
         retry_after = exc.headers.get("Retry-After") if exc.headers else None
         try:
-            body = exc.read().decode("utf-8", "replace")
+            body = S._decode_http_body(exc.read(), exc.headers)
         except Exception:
             pass
         finally:
@@ -94,10 +94,12 @@ def _call_once(provider: str, model: str, prompt: str, system: str,
     usage = data.get("usage")
     if not isinstance(usage, dict):
         usage = {}
+    prompt_tok = usage.get("prompt_tokens") if usage.get("prompt_tokens") is not None else usage.get("input_tokens")
+    comp_tok = usage.get("completion_tokens") if usage.get("completion_tokens") is not None else usage.get("output_tokens")
     return {"text": text, "latency_s": round(latency, 3), "finish_reason": finish,
             "truncated": finish == "length", "redactions": redactions,
             "max_tokens": max_tokens,
-            "tokens": {"prompt": usage.get("prompt_tokens"), "completion": usage.get("completion_tokens")}}
+            "tokens": {"prompt": prompt_tok, "completion": comp_tok}}
 
 
 def _candidates(ref: str, free_only: bool = True) -> list[str]:
@@ -260,6 +262,7 @@ def _call_model_uncached(ref: str, prompt: str, *, system: str = "", max_tokens:
     quota_warnings: list[str] = []
     skipped: list[str] = []
     avoided: list[str] = []
+    blocked_in_call: set[str] = set()
     # 提供元の枠を待つ予算は **1 回の `call_model` で共有する**。候補ごとに満額待つと、枠が
     # 全部埋まっているときに「候補の数 × GATE_WAIT_S」待ってしまう（規約 27 を推論側にも適用）。
     wait_left = S.GATE_WAIT_S
@@ -295,6 +298,9 @@ def _call_model_uncached(ref: str, prompt: str, *, system: str = "", max_tokens:
             continue
         c_provider, c_model = S.resolve_ref(cand, free_only=free_only)
         if not c_model:
+            continue
+        if idx > 0 and c_provider in blocked_in_call:
+            skipped.append(cand)
             continue
         last_error_ref = cand
         try:
@@ -332,6 +338,7 @@ def _call_model_uncached(ref: str, prompt: str, *, system: str = "", max_tokens:
                 # モデル単位の休止に加えてプロバイダ単位でも覚え、同じ 402 を候補の数だけ繰り返さない。
                 S.note_cooldown(cand, S._COOLDOWN_DEFAULT_S, "HTTP 402 (credit depleted)")
                 S.note_provider_credit(c_provider, exc.status, exc.body)
+                blocked_in_call.add(c_provider)
                 skipped.append(cand)
                 last_error = _auth_hint(c_provider, exc.status, exc.body)
                 S._debug("credit_exhausted", {"ref": cand})
@@ -341,6 +348,8 @@ def _call_model_uncached(ref: str, prompt: str, *, system: str = "", max_tokens:
                 last_error = _auth_hint(c_provider, exc.status, exc.body)
                 if _is_auth_error(exc.status, exc.body):
                     S.note_provider_auth(c_provider, exc.status, exc.body or last_error)
+                    blocked_in_call.add(c_provider)
+                skipped.append(cand)
                 S._debug("auth_error", {"ref": cand, "status": exc.status})
             # 落ちた候補を成績に残す（429 は提供元の一時制限なので除く）。
             if exc.status in S._MODEL_FAULT_STATUS:

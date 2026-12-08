@@ -156,7 +156,7 @@ def _kb_read_within(resp, deadline: float) -> str:
         total += len(chunk)
         if expected is not None and total >= expected:
             break
-    return b"".join(chunks).decode("utf-8", "replace")
+    return S._decode_http_body(b"".join(chunks), getattr(resp, "headers", None))
 
 
 def kb_http(url: str, *, accept: str = "application/json", extra_headers: dict | None = None,
@@ -185,9 +185,13 @@ def kb_http(url: str, *, accept: str = "application/json", extra_headers: dict |
     # 間隔（0.4〜1.0 秒）不管で 10 回中 1〜3 回出る。→ 再試行すると 10 試行すべて成功した
     # （待つ必要なし・11〜14 リクエスト）。**待っても直らない**ので待たない。
     for attempt in range(S._KB_HTTP_429_RETRIES + 1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            _kb_block(host, 120.0)
+            return 0, f"TimeoutError: 読み取りが {S.KB_TIMEOUT:g} 秒の予算を超えました"
         req = urllib.request.Request(url, data=body, headers=headers, method=method)
         try:
-            with S._urlopen(req, budget) as resp:
+            with S._urlopen(req, remaining) as resp:
                 return int(resp.status), _kb_read_within(resp, deadline)
         except urllib.error.HTTPError as exc:
             # **応答本文と要求本文で名前を分ける**（同じ変数名を使うと、再試行時に
@@ -196,7 +200,7 @@ def kb_http(url: str, *, accept: str = "application/json", extra_headers: dict |
             retry_after = exc.headers.get("Retry-After") if exc.headers else None
             status = int(exc.code)
             try:
-                resp_body = exc.read().decode("utf-8", "replace")[:300]
+                resp_body = S._decode_http_body(exc.read(), exc.headers)[:300]
             except Exception:
                 pass
             finally:
@@ -240,8 +244,8 @@ def kb_json(url: str, *, extra_headers: dict | None = None,
     if status != 200:
         return None, f"HTTP {status}: {body[:200]}" if status else body
     try:
-        return json.loads(body), ""
-    except ValueError as exc:
+        return json.loads(body.lstrip("\ufeff")), ""
+    except (ValueError, RecursionError) as exc:
         return None, f"JSON 解析失敗: {exc}"
 
 
@@ -482,7 +486,7 @@ def _ka_read_body(resp, deadline: float) -> str:
         total += len(chunk)
         if expected is not None and total >= expected:
             break
-    return b"".join(chunks).decode("utf-8", "replace")
+    return S._decode_http_body(b"".join(chunks), getattr(resp, "headers", None))
 
 
 def kb_json_keepalive(url: str, *, timeout: float | None = None) -> tuple[dict | None, str]:
@@ -527,6 +531,8 @@ def kb_json_keepalive(url: str, *, timeout: float | None = None) -> tuple[dict |
             # 在庫の接続が失効していた（サーバー側のアイドル切断など）／接続できない。
             _ka_close(conn)
             error = f"{type(exc).__name__}: {exc}"
+            if "CERTIFICATE_VERIFY_FAILED" in str(exc):
+                S._refresh_ssl_context(url)
             if attempt == 0:
                 continue                      # 作り直して 1 回だけやり直す
             _kb_block(host, 120.0)

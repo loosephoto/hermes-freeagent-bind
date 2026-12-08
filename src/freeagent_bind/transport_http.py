@@ -366,7 +366,7 @@ def _http_make_handler(config: dict):
                 return self._error(413, -32600, f"request body too large（上限 {S.HTTP_MAX_BODY} バイト）")
             raw = self.rfile.read(length) if length > 0 else b""
             try:
-                msg = json.loads(raw.decode("utf-8")) if raw else None
+                msg = json.loads(raw.decode("utf-8-sig")) if raw else None
             except Exception:
                 return self._error(400, -32700, "parse error")
             if msg is None or (isinstance(msg, list) and not msg):

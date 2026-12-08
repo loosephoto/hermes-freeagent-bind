@@ -95,7 +95,7 @@ if __package__ in (None, ""):
 # ================================================================ §0 定数・設定
 
 SERVER_NAME = "hermes-freeagent-bind"
-SERVER_VERSION = "0.55.1"
+SERVER_VERSION = "0.55.2"
 
 # クライアントが提示した版をそのまま返す（交渉）。自前実装で版を固定すると、新しい版を提示する
 # クライアント（例: Hermes の MCP クライアントは 2025-11-25）が接続直後に tools/list を cancel
@@ -577,7 +577,7 @@ def calib_path() -> str:
 
 def _calib_read() -> dict:
     try:
-        with open(calib_path(), encoding="utf-8") as fh:
+        with open(calib_path(), encoding="utf-8-sig") as fh:
             data = json.load(fh)
     except Exception:
         return {"version": 1, "models": {}}
@@ -789,9 +789,9 @@ def _atomic_write(path: str, text: str) -> bool:
 
 def _load_json(path: str, default):
     try:
-        with open(path, "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8-sig") as fh:
             return json.load(fh)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return default
 
 
@@ -1014,11 +1014,23 @@ def _extract_text(data: object) -> str:
         return ""
     msg = choices[0].get("message")
     if not isinstance(msg, dict):
-        return ""
+        legacy = choices[0].get("text")
+        return legacy if isinstance(legacy, str) else ""
     text = msg.get("content")
     if isinstance(text, list):  # 一部プロバイダは content をパート配列で返す
-        text = "".join(part["text"] for part in text
-                       if isinstance(part, dict) and isinstance(part.get("text"), str))
+        parts: list[str] = []
+        for part in text:
+            if not isinstance(part, dict):
+                continue
+            ptype = part.get("type")
+            if isinstance(ptype, str) and ptype.lower() in ("thinking", "reasoning", "redacted_thinking"):
+                continue
+            raw_t = part.get("text")
+            if isinstance(raw_t, str):
+                parts.append(raw_t)
+            elif isinstance(raw_t, dict) and isinstance(raw_t.get("value"), str):
+                parts.append(raw_t["value"])
+        text = "".join(parts)
     return text if isinstance(text, str) else ""
 
 

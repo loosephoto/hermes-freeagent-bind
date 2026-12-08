@@ -59,11 +59,11 @@ def _thoughts_disk_chains(path: str, *, strict: bool = False) -> dict:
     """Read chains; strict writes must never replace an unreadable ledger."""
     if strict:
         try:
-            with open(path, "r", encoding="utf-8") as stream:
+            with open(path, "r", encoding="utf-8-sig") as stream:
                 data = json.load(stream)
         except FileNotFoundError:
             return {}
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             raise OSError("思考台帳を読めません。上書きしません") from exc
         rows = data.get("chains") if isinstance(data, dict) else None
         if not isinstance(rows, dict) or any(

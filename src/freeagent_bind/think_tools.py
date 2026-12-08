@@ -501,7 +501,10 @@ def parse_alternatives(text, limit: int = 3, *, truncated: bool = False) -> list
     空 dict を返して行パーサへ落ち、**本文の最終行にあたる案**を捨てる。
     """
     if isinstance(text, str) and "{" in text:
-        obj = S._jsonutil.extract_object(text)
+        obj = S._jsonutil.extract_object(
+            text,
+            expected_keys=("alternatives", "代替案", "代替", "alternative"),
+        )
         if obj:
             low_obj = {k.lower(): v for k, v in obj.items() if isinstance(k, str)}
             raw = None

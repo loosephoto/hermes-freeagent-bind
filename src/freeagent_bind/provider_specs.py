@@ -6,6 +6,7 @@ server 側の名前は `S.<name>` の属性参照で呼ぶ（テストが `patch
 """
 from __future__ import annotations
 
+import gzip
 import http
 import json
 import math
@@ -15,6 +16,7 @@ import subprocess
 import threading
 import urllib
 import urllib.request
+import zlib
 
 from . import server as S  # noqa: E402
 
@@ -120,6 +122,34 @@ def _urlopen(req: urllib.request.Request, timeout: float):
         raise
 
 
+def _decode_http_body(raw: bytes, headers=None) -> str:
+    """HTTP 応答本文を展開（gzip / deflate）し、BOM を除いた UTF-8 文字列として返す。"""
+    if not raw:
+        return ""
+    enc = ""
+    if headers is not None:
+        try:
+            enc = (headers.get("Content-Encoding") or "").strip().lower()
+        except Exception:
+            enc = ""
+    data = raw
+    if enc in ("gzip", "x-gzip"):
+        try:
+            data = gzip.decompress(raw)
+        except Exception:
+            data = raw
+    elif enc == "deflate":
+        try:
+            data = zlib.decompress(raw)
+        except Exception:
+            try:
+                data = zlib.decompress(raw, -zlib.MAX_WBITS)
+            except Exception:
+                data = raw
+    text = data.decode("utf-8", "replace")
+    return text[1:] if text.startswith("\ufeff") else text
+
+
 def provider_http(path: str, provider: str = "nous", payload: dict | None = None,
                   timeout: float | None = None) -> dict:
     spec = S.PROVIDER_SPECS[provider]
@@ -127,7 +157,12 @@ def provider_http(path: str, provider: str = "nous", payload: dict | None = None
         missing = S._provider_missing_settings(spec)
         raise RuntimeError(f"{provider} は未設定/未確認です。必要なenv設定: {', '.join(missing)}")
     url = f"{spec['base_url'].rstrip('/')}{path}"
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": "application/json", "User-Agent": S.KB_USER_AGENT}
+    extra_headers = spec.get("headers")
+    if isinstance(extra_headers, dict):
+        for k, v in extra_headers.items():
+            if isinstance(k, str) and isinstance(v, str) and k and v:
+                headers[k] = v
     if spec.get("key"):
         headers["Authorization"] = f"Bearer {spec['key']}"
     data = None
@@ -136,7 +171,7 @@ def provider_http(path: str, provider: str = "nous", payload: dict | None = None
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers)
     with S._urlopen(req, timeout or S.READ_TIMEOUT) as resp:
-        body = resp.read().decode("utf-8", "replace")
+        body = _decode_http_body(resp.read(), getattr(resp, "headers", None))
     try:
         return json.loads(body)
     except (ValueError, RecursionError) as exc:
@@ -217,9 +252,9 @@ def hf_account_state(refresh: bool = False) -> dict:
     state: dict = {"checked": False, "at": S.now_ts(), "key": key}
     try:
         req = urllib.request.Request(_HF_WHOAMI_URL, headers={
-            "Authorization": f"Bearer {key}", "Accept": "application/json"})
+            "Authorization": f"Bearer {key}", "Accept": "application/json", "User-Agent": S.KB_USER_AGENT})
         with S._urlopen(req, timeout=min(8.0, S.READ_TIMEOUT)) as resp:
-            data = json.loads(resp.read().decode("utf-8", "replace"))
+            data = json.loads(_decode_http_body(resp.read(), getattr(resp, "headers", None)))
         if isinstance(data, dict):
             state.update({
                 "checked": True,
@@ -318,6 +353,7 @@ EXPORTS = {
     "_SSL_REFRESH_LOCK": _SSL_REFRESH_LOCK,
     "_refresh_ssl_context": _refresh_ssl_context,
     "_urlopen": _urlopen,
+    "_decode_http_body": _decode_http_body,
     "provider_http": provider_http,
     "_is_hf": _is_hf,
     "_free_providers": _free_providers,

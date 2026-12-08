@@ -423,17 +423,13 @@ def tool_consult(args: dict) -> dict:
                 debate_rows.append({"model": ref, "error": res["error"],
                                     **({"quota_accounting": res["quota_accounting"]} if res.get("quota_accounting") else {})})
                 continue
-            labels = {}
-            for part in (res["text"] or "").splitlines():
-                if ":" in part or "：" in part:
-                    key, value = re.split(r"[:：]", part, maxsplit=1)
-                    labels[key.strip()] = value.strip()
+            parsed_debate = S.parse_debate(res["text"])
             debate_rows.append({"model": ref, "served_by": res.get("served_by"),
                                 "text": S.truncate(res["text"], 1500),
-                                "position": S.truncate(labels.get("立場") or "", 300),
-                                "strongest_objection": S.truncate(labels.get("最強の反論") or "", 400),
-                                "response": S.truncate(labels.get("応答") or "", 400),
-                                "unresolved": S.truncate(labels.get("未解決") or "", 400),
+                                "position": parsed_debate["position"],
+                                "strongest_objection": parsed_debate["strongest_objection"],
+                                "response": parsed_debate["response"],
+                                "unresolved": parsed_debate["unresolved"],
                                 **({"quota_accounting": res["quota_accounting"]} if res.get("quota_accounting") else {})})
         rounds.append({"round": round_no + 1, "kind": "debate", "answers": debate_rows})
         initial = {row["model"]: row.get("conclusion") for row in round_rows if not row.get("error")}
@@ -608,8 +604,8 @@ def _agent_tool_call(parsed: dict) -> dict:
 
 
 def _parse_agent_reply(text: str) -> dict:
-    """JSON だけを取り出す（コードフェンスや前置き・末尾の補足に `{}` が混ざっても最初の dict を読む）。"""
-    return S._jsonutil.extract_object(text)
+    """JSON だけを取り出す（コードフェンスや前置き・末尾の補足に `{}` が混ざっても本命の dict を読む）。"""
+    return S._jsonutil.extract_object(text, expected_keys=("tool", "answer", "query", "q"))
 
 
 def _cited_numbers(answer: str, total: int, allowed: list[int] | None = None) -> tuple[list[int], list[int]]:

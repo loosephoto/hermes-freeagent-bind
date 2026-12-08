@@ -372,11 +372,8 @@ def _credit_save() -> bool:
             merged = _credit_prune(merged, now)
             ok = S._atomic_write(path, S._dumps({"version": 1, "saved_at": now, "providers": merged}))
             if ok:
-                global _CREDIT_LOADED, _CREDIT_MTIME
                 _CREDIT.clear()
                 _CREDIT.update(merged)
-                _CREDIT_LOADED = True
-                _CREDIT_MTIME = S._file_mtime(path)
                 _CREDIT_LOADED = True
                 _CREDIT_MTIME = S._file_mtime(path)
         return ok
