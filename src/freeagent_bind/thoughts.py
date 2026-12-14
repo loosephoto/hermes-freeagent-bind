@@ -240,7 +240,7 @@ def thought_merge(sid: str, step: dict, *, question: str = "", verifier_models: 
             old = next((s for s in steps if S.as_int(s.get("n"), 0, 0, 9999) == number), None)
             steps = [s for s in steps if S.as_int(s.get("n"), 0, 0, 9999) != number] + [step]
             steps.sort(key=lambda s: S.as_int(s.get("n"), 0, 0, 9999))
-            _thought_apply_ops(row, steps, step, old, ops or {})
+            withdraw = _thought_apply_ops(row, steps, step, old, ops or {})
             history, omitted = _thought_verifier_update(row, verifier_models, verifier_snapshot, verifier_additions,
                                                          verifier_snapshot_generation)
             row.update({"steps": steps,
@@ -252,7 +252,8 @@ def thought_merge(sid: str, step: dict, *, question: str = "", verifier_models: 
                         "updated_at": S.now_ts()})
             S._THOUGHTS[target] = row
             return {"session_id": target, "step": step, "steps_recorded": len(steps),
-                    "refused": False, "replaced": replaced, "verifier_omitted": omitted}
+                    "refused": False, "replaced": replaced, "verifier_omitted": omitted,
+                    "notes": withdraw}
         with S._file_lock(path) as locked:
             if not locked:
                 return {"error": "思考台帳のロックを取得できませんでした。記録していません。"}
@@ -283,7 +284,7 @@ def thought_merge(sid: str, step: dict, *, question: str = "", verifier_models: 
             steps = [s for s in steps if S.as_int(s.get("n"), 0, 0, 9999) != number] + [step]
             steps.sort(key=lambda s: S.as_int(s.get("n"), 0, 0, 9999))
             # 他ステップ・台帳メタへの波及（改訂済みの印・仮説の状態・分岐の状態・計画）も**同じロック内**。
-            _thought_apply_ops(row, steps, step, old, ops or {})   # §2.7
+            withdraw = _thought_apply_ops(row, steps, step, old, ops or {})   # §2.7
             history, omitted = _thought_verifier_update(row, verifier_models, verifier_snapshot, verifier_additions,
                                                          verifier_snapshot_generation)
             row.update({
@@ -307,7 +308,7 @@ def thought_merge(sid: str, step: dict, *, question: str = "", verifier_models: 
             S._THOUGHTS.update(retained)
             S._THOUGHTS_LOADED = True
     return {"session_id": target, "step": step, "steps_recorded": len(steps),
-            "refused": False, "replaced": replaced, "verifier_omitted": omitted}
+            "refused": False, "replaced": replaced, "verifier_omitted": omitted, "notes": withdraw}
 
 
 def thought_find_by_card(card: str) -> str:
@@ -364,6 +365,12 @@ BRANCH_STATES = ("open", "adopted", "abandoned", "merged")
 THOUGHT_PLAN_MAX = 12
 
 
+# 分岐 ID の長さ上限。**切り詰めない**（切り詰めると先頭 40 文字が同じ別 ID が同じ分岐に
+# 統合され、片方の決着が他方へ及ぶ。実測: 41 文字の A/B を別々に開き、B を abandoned に
+# すると A も現行の道筋から外れた）。超過は保存前にエラーで返す。
+THOUGHT_BRANCH_ID_MAX = 40
+
+
 def _plan_merge(old_items: list[dict], old_retired: list[dict],
                 new_texts: list[str]) -> tuple[list[dict], list[dict]]:
     """計画の差し替え（新しい plan と、廃止された項目）。
@@ -373,38 +380,47 @@ def _plan_merge(old_items: list[dict], old_retired: list[dict],
     （実測: `plan=["A","B"]` で A 完了 → `plan=["B"]` で B が id 1 になり、ステップ 1 が
     A についてのものだったのに B に付け替わる）。
 
-    * 同じ文面は元の id と `done_at`（達成済みの印）を引き継ぐ。
+    * 同じ文面は元の id と `done_at`（達成済みの印）を引き継ぐ。**古い項目は 1 つずつ**対応させる
+      （同じ文面が複数あるとき、1 つの項目を使い回すと ID が重複する）。
     * 新しい文面は**使っていない id**を割り当てる（別項目の id を再利用しない）。
     * 抜けた項目は**廃止**として残す（達成済みの記録と参照を黙って消さない）。
       廃止項目も `subgoal` の参照先として有効なので、参照が宙に浮かない。
     """
-    by_text: dict[str, dict] = {}
+    # 文面ごとに**古い項目を 1 つずつ**割り当てる（FIFO）。1 つの項目を複数回使い回すと、
+    # 同じ文面を 2 つ持つ plan の再送で **ID が重複し、未完了の項目まで達成済みの印を引き継ぐ**
+    # （実測: plan=["A","A"] + subgoal_done → 再送で [1,1] になり 2/2 達成）。
+    queues: dict[str, list[dict]] = {}
+    ordered: list[dict] = []
     for item in list(old_items) + list(old_retired):
         text = S.as_str(item.get("text"))
-        if text and text not in by_text:
-            by_text[text] = item
-    used_ids = {S.as_int(item.get("id"), 0, 0, 9999)
-                for item in list(old_items) + list(old_retired)}
+        if not text:
+            continue
+        queues.setdefault(text, []).append(item)
+        ordered.append(item)
+    used_ids = {S.as_int(item.get("id"), 0, 0, 9999) for item in ordered}
     next_id = max(used_ids or {0}) + 1
     new_plan: list[dict] = []
+    consumed: set[int] = set()
     for text in new_texts:
-        prev = by_text.get(text)
+        queue = queues.get(text) or []
+        prev = queue.pop(0) if queue else None
         if prev is not None:
-            new_plan.append({"id": S.as_int(prev.get("id"), 0, 0, 9999), "text": text,
-                             "done_at": prev.get("done_at")})
+            consumed.add(id(prev))
+            keep = S.as_int(prev.get("id"), 0, 0, 9999)
+            # 既に壊れた台帳（ID 重複）を引き継がない。使った ID は二度と配らない。
+            if not keep or any(item["id"] == keep for item in new_plan):
+                keep, next_id = next_id, next_id + 1
+            new_plan.append({"id": keep, "text": text, "done_at": prev.get("done_at")})
         else:
             new_plan.append({"id": next_id, "text": text, "done_at": None})
             next_id += 1
-    wanted = set(new_texts)
-    new_retired = [dict(item) for item in old_retired
-                   if S.as_str(item.get("text")) not in wanted]
-    for item in old_items:
-        if S.as_str(item.get("text")) not in wanted:
-            new_retired.append(dict(item))
+    # 使い切らなかったものが廃止項目（元の並び順を保つ）。同一性は id ではなく**元の項目**で見る
+    # （壊れた台帳で ID が重複していても、引き継いだ 1 件だけを現行に残す）。
+    new_retired = [dict(item) for item in ordered if id(item) not in consumed]
     return new_plan, new_retired
 
 
-def _thought_apply_ops(row: dict, steps: list[dict], step: dict, old: dict | None, ops: dict) -> None:
+def _thought_apply_ops(row: dict, steps: list[dict], step: dict, old: dict | None, ops: dict) -> list[str]:
     n = S.as_int(step.get("n"), 0, 0, 9999)
     by_n = {S.as_int(s.get("n"), 0, 0, 9999): s for s in steps}
     # 同じ番号の再送（置き換え）でも、他ステップが付けた印は失わない。
@@ -425,6 +441,31 @@ def _thought_apply_ops(row: dict, steps: list[dict], step: dict, old: dict | Non
         if ops.get("hypothesis_status") in HYPOTHESIS_STATES:
             target["hypothesis_status"] = ops["hypothesis_status"]
             target["status_at"] = n
+    # 置き換え（同じ番号の再送）では、**古いステップが他へ付けた印**を撤回する。
+    # 撤回しないと読み戻した台帳が「#2 は revises_thought=null なのに #1 は #2 で改訂済み」
+    # 「#2 は仮説を検証していないのに #1 の tested_by に #2 が残り supported のまま」という
+    # 矛盾を抱える（実測: どちらも上書き成功の通知だけが返り、順方向から根拠を追えない）。
+    notes: list[str] = []
+    if old:
+        old_rev = S.as_int(old.get("revises_thought"), 0, 0, 9999)
+        if old_rev and old_rev != rev and old_rev in by_n:
+            target = by_n[old_rev]
+            if S.as_int(target.get("superseded_by"), 0, 0, 9999) == n:
+                target["superseded_by"] = None
+                notes.append(f"思考 #{n} の置き換えに伴い、#{old_rev} の「改訂済み」の印を外しました。")
+        old_hyp = S.as_int(old.get("tests_hypothesis"), 0, 0, 9999)
+        if old_hyp and old_hyp != hyp and old_hyp in by_n:
+            target = by_n[old_hyp]
+            if target.get("kind") == "hypothesis":
+                if n in [S.as_int(t, 0, 0, 9999) for t in (target.get("tested_by") or [])]:
+                    target["tested_by"] = [t for t in (target.get("tested_by") or [])
+                                           if S.as_int(t, 0, 0, 9999) != n]
+                    notes.append(f"思考 #{n} の置き換えに伴い、仮説 #{old_hyp} の検証者から #{n} を外しました。")
+                if S.as_int(target.get("status_at"), 0, 0, 9999) == n:
+                    # 判定を付けた当の検証が消えたので、判定は未解決へ戻す（過去の判定は保持していない）。
+                    target["hypothesis_status"] = "open"
+                    target["status_at"] = None
+                    notes.append(f"仮説 #{old_hyp} は判定を付けた検証（#{n}）が置き換えられたため未解決へ戻しました。")
     meta = row.get("branch_meta") if isinstance(row.get("branch_meta"), dict) else {}
     bid = step.get("branch_id")
     if bid and bid not in meta:
@@ -459,6 +500,8 @@ def _thought_apply_ops(row: dict, steps: list[dict], step: dict, old: dict | Non
     if total and (not history or history[-1].get("total") != total):
         history.append({"at": n, "total": total, "auto": bool(ops.get("total_auto"))})
     row["total_history"] = history[-24:]
+    # 撤回の記録は `tool_think` の `notes`（structuredContent）へ返す。`content` には書かない（規約 3）。
+    return notes
 
 
 EXPORTS = {
@@ -487,6 +530,7 @@ EXPORTS = {
     "HYPOTHESIS_STATES": HYPOTHESIS_STATES,
     "BRANCH_STATES": BRANCH_STATES,
     "THOUGHT_PLAN_MAX": THOUGHT_PLAN_MAX,
+    "THOUGHT_BRANCH_ID_MAX": THOUGHT_BRANCH_ID_MAX,
     "_plan_merge": _plan_merge,
     "_thought_apply_ops": _thought_apply_ops,
 }

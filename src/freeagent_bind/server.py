@@ -95,7 +95,7 @@ if __package__ in (None, ""):
 # ================================================================ §0 定数・設定
 
 SERVER_NAME = "hermes-freeagent-bind"
-SERVER_VERSION = "0.55.2"
+SERVER_VERSION = "0.55.3"
 
 # クライアントが提示した版をそのまま返す（交渉）。自前実装で版を固定すると、新しい版を提示する
 # クライアント（例: Hermes の MCP クライアントは 2025-11-25）が接続直後に tools/list を cancel
@@ -1505,8 +1505,10 @@ TOOLS: list[dict] = [
                 "is_revision": {"type": "boolean", "description": "前の思考を改訂する（revises_thought 必須）"},
                 "revises_thought": {"type": "integer", "description": "改訂対象の思考番号"},
                 "branch_from_thought": {"type": "integer", "description": "分岐元の思考番号（新しい分岐で必須）"},
-                "branch_id": {"type": "string", "description": "分岐の識別子（例: b1。省略時は自動割当）"},
-                "resolve_branch": {"type": "string", "description": "決着させる分岐の ID"},
+                "branch_id": {"type": "string", "maxLength": THOUGHT_BRANCH_ID_MAX,
+                              "description": f"分岐の識別子（例: b1。最大 {THOUGHT_BRANCH_ID_MAX} 文字。省略時は自動割当）"},
+                "resolve_branch": {"type": "string", "maxLength": THOUGHT_BRANCH_ID_MAX,
+                                   "description": f"決着させる分岐の ID（最大 {THOUGHT_BRANCH_ID_MAX} 文字）"},
                 "branch_status": {"type": "string", "enum": list(BRANCH_STATES),
                                   "description": "分岐の決着（abandoned は現行の道筋から外れる）"},
                 "tests_hypothesis": {"type": "integer", "description": "検証する仮説（kind=hypothesis）の番号"},

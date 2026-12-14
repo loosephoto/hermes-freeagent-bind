@@ -2897,6 +2897,33 @@ LLM 応答や外部 API 応答の JSON 取り扱い、およびプロバイダ�
 
 **検証**: `tests/test_json_api_hardening.py`（13 件）を追加。
 
+### 6.74 思考台帳の状態機械の整合（v0.55.3・issue #14 / #15 / #16）
+
+`freeagent_think` の台帳が「読み戻すと矛盾する」3 型を修正した。いずれも**上書き成功の通知だけが返り、
+台帳から根拠を追えない**形で壊れていた（`FREEAGENT_STATE_DIR` を隔離した実測）。
+
+- **計画の ID 重複（#14・`thoughts.py::_plan_merge`）**: 同一文面の項目を 1 つしか持たない旧実装が、
+  その 1 件を複数回使い回していた。`plan=["A","A"]` に `subgoal=1`・`subgoal_done` を送ると
+  `plan` は `[1,2]`・達成 1/2、同じ計画を再送すると **`[1,1]`・達成 2/2**（完了を指示していない）。
+  文面ごとに古い項目を **FIFO で 1 つずつ**割り当て、余った新項目には未使用 ID を配る。
+  既に壊れた台帳（ID 重複）を引き継がないよう、使用済み ID は再配しない。
+- **置き換えで残る逆参照（#15・`thoughts.py::_thought_apply_ops`）**: 同じ番号の再送は前方参照
+  （`superseded_by` / `tested_by` / `hypothesis_status`）を再計算せず、古い印だけが残っていた。
+  実測: `#1 hypothesis → #2 tests_hypothesis=1, supported → #2 を通常ステップで置き換え` で
+  `#1` は `tested_by=[2]`・`supported` のまま、`#2` は `tests_hypothesis=null`。
+  `revises_thought=1` の置き換えでも `#1` の `superseded_by` が残り、`active_path` から #1 が外れたまま。
+  置き換えで関係が消えた場合は**印を撤回**し、判定を付けた検証が消えた仮説は `open` へ戻して
+  `notes` に出す（過去の判定は保持していない旨を明示）。
+- **分岐 ID の切り詰め衝突（#16・`think_tools.py::_think_structure`）**: `branch_id` / `resolve_branch` を
+  40 文字で**黙って切り詰めていた**ため、先頭 40 文字が同じ別 ID が同じ分岐に統合され、片方の決着が
+  他方へ及んだ（実測: 41 文字の A/B を分岐元 #1 から開くと分岐は 1 件・`steps=[2,3]`、B を
+  `abandoned` にすると A も `active_path` から外れ、`notes` は空）。**切り詰めをやめ**、上限
+  `THOUGHT_BRANCH_ID_MAX`（40）を超える ID はサブ呼び出しも台帳書き込みもせずエラーで返す。
+  `inputSchema` の `branch_id` / `resolve_branch` に `maxLength` を宣言する。
+
+**検証**: `tests/test_audit_v0553_fixes.py`（7 件）を追加。修正前のコード（HEAD）で 5 failures + 1 error、
+修正後は全件通過（関係を保つ上書きが印を失わないことを見る対照テスト 1 件を含む）。
+
 ## 12. 検証
 
 ```bash

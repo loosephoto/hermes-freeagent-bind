@@ -630,8 +630,8 @@ freeagent_think で、API の p99 遅延が 3 倍になった原因を探して�
 | 基本 | `thought`（ステップの内容・必須）、`session_id`（続けるノート。省略すると新規）、`question`（解いている問い） |
 | 分解 | `plan: ["…", …]`（最大 12・送り直すと計画の改訂。同じ文言の項目は達成済みのまま。**超えるとエラー**）、`subgoal: n`、`subgoal_done: true` |
 | 改訂 | `revises_thought: n`（`is_revision: true` は付けても付けなくてもよい） |
-| 分岐 | `branch_from_thought: n`（新しい分岐では必須）、`branch_id`（省略すると `b1`、`b2`… を自動で付け、付けたことを表示） |
-| 分岐の決着 | `resolve_branch: "b1"` + `branch_status`（`adopted` 採用 / `abandoned` 棄却 / `merged` 統合 / `open` 再開） |
+| 分岐 | `branch_from_thought: n`（新しい分岐では必須）、`branch_id`（最大 40 文字。省略すると `b1`、`b2`… を自動で付け、付けたことを表示。**40 文字を超えると切り詰めずエラー**） |
+| 分岐の決着 | `resolve_branch: "b1"`（最大 40 文字）+ `branch_status`（`adopted` 採用 / `abandoned` 棄却 / `merged` 統合 / `open` 再開） |
 | 仮説 | `kind: "hypothesis"`、検証は `tests_hypothesis: n` + `hypothesis_status`（`supported` 支持 / `refuted` 反証 / `inconclusive` 保留） |
 | ステップ数 | `thought_number`（省略すると末尾＋1）、`total_thoughts`（見込み。増やしても減らしてもよい。省略するとノートの値を引き継ぐ）、`next_thought_needed: false`（結論に入る） |
 | サブに頼む | `verify: true`（反論）、`propose_alternatives: true`（別案）、`size`（人数・既定 2・最大 4）、`models` / `prefer` / `exclude`、`max_tokens` |

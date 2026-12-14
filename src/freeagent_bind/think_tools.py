@@ -418,6 +418,7 @@ def tool_think(args: dict) -> dict:
                            require_existing=stored is not None)
     if merged.get("error"):
         return merged
+    notes.extend(merged.get("notes") or [])
     if merged.get("refused"):
         return {"error": f"思考数が上限（{S.THOUGHT_MAX_STEPS}）に達しています。新しい session_id で"
                          "台帳を分けるか、FREEAGENT_THOUGHT_MAX_STEPS を上げてください",
@@ -635,7 +636,12 @@ def _think_structure(args: dict, steps: list[dict], n: int, row: dict) -> tuple[
         notes.append(f"#{revises} は既に #{by_n[revises]['superseded_by']} で改訂済みです（改訂を重ねます）。")
 
     # 分岐: 新しい分岐には分岐元が要る。既存の分岐は分岐元を引き継ぐ。
-    bid = S.as_str(args.get("branch_id")).strip()[:40]
+    bid_raw = S.as_str(args.get("branch_id")).strip()
+    # **切り詰めない**: 切り詰めると先頭が同じ別 ID が同じ分岐に統合され、片方の決着が他方へ及ぶ。
+    if len(bid_raw) > S.THOUGHT_BRANCH_ID_MAX:
+        return fail(f"branch_id は {S.THOUGHT_BRANCH_ID_MAX} 文字までです（{len(bid_raw)} 文字）。"
+                    "先頭が同じ別の ID と統合されるため保存しません（短い ID にするか、自動割当を使ってください）")
+    bid = bid_raw
     bfrom = S.as_int(args.get("branch_from_thought"), 0, 0, 9999)
     if bfrom and bfrom not in known:
         return fail(f"branch_from_thought=#{bfrom} は台帳にありません")
@@ -658,7 +664,10 @@ def _think_structure(args: dict, steps: list[dict], n: int, row: dict) -> tuple[
         notes.append(f"branch_id が省略されたため、#{bfrom} からの分岐に {bid} を割り当てました。")
 
     # 分岐の決着（採用・棄却・統合）。棄却した分岐は「現行の道筋」から外れる。
-    resolve = S.as_str(args.get("resolve_branch")).strip()[:40]
+    resolve = S.as_str(args.get("resolve_branch")).strip()
+    if len(resolve) > S.THOUGHT_BRANCH_ID_MAX:
+        return fail(f"resolve_branch は {S.THOUGHT_BRANCH_ID_MAX} 文字までです（{len(resolve)} 文字）。"
+                    "切り詰めると別の分岐を決着させるおそれがあるため保存しません")
     bstatus = S.as_str(args.get("branch_status")).strip().lower()
     if bstatus and bstatus not in S.BRANCH_STATES:
         return fail(f"branch_status は {' / '.join(S.BRANCH_STATES)} のいずれかです")
