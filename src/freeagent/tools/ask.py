@@ -264,7 +264,7 @@ async def tool_map(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
         "results": results,
         "coalesced_calls": count_coalesced(results),
         "reduced": reduced,
-        "wall_s": round(asyncio.get_running_loop().time() - t0, 3),
+        "wall_s": max(0.0001, round(asyncio.get_running_loop().time() - t0, 4)),
     }
 
 
@@ -327,7 +327,7 @@ async def tool_fanout(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
 
     results = await run_parallel(jobs, worker, max_workers=min(ctx.settings.max_workers, len(jobs)),
                                  deadline=call_deadline())
-    wall_s = round(asyncio.get_running_loop().time() - t0, 3)
+    wall_s = max(0.0001, round(asyncio.get_running_loop().time() - t0, 4))
     seq = round(sum(int(r.get("wall_ms") or 0) for r in results) / 1000.0, 3)
     return {
         "prompts": len(prompts),
