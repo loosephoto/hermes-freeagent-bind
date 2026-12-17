@@ -183,7 +183,7 @@ python scripts/windows/install_service.py --start     # 配置・登録・即起
 | 5 分ごとの監視タスク | `Hermes_Freeagent_Watchdog`（`schtasks`。wscript.exe で同じ VBS） |
 | ログ | `%LOCALAPPDATA%\hermes\logs\freeagent-autostart.log` / `freeagent-watchdog.log` |
 
-- 待ち受けは `127.0.0.1:8791`（`FREEAGENT_HTTP_PORT` / `FREEAGENT_HTTP_HOST` で変更可）。
+- 待ち受けは `127.0.0.1:8791`。`FREEAGENT_HTTP_PORT` / `FREEAGENT_HTTP_HOST` でランチャの待ち受けは変えられますが、**Windows の見張り VBS（`Hermes_Freeagent.vbs`）は `127.0.0.1:8791` を前提に監視・ロック・再起動を行うため、変更すると監視が働きません**（手動で `python -m freeagent http` を起動する場合は変更できます）。
 - 死活確認: `GET /healthz` → `{"ok":true,"name":"hermes-freeagent-bind","version":"1.0.0","tools":13,"pid":…,"uptime_s":…,"port":8791,"sessions":…}`。
 - 常駐ランチャは起動時に `%LOCALAPPDATA%\hermes\.env` と `%LOCALAPPDATA%\hermes\freeagent-service\freeagent.env` を読みます（既存の環境変数は上書きしません）。
 - **Linux / macOS 用の常駐配線は同梱していません。** `PYTHONPATH=src python -m freeagent http --host 127.0.0.1 --port 8791` を systemd `--user` などで常駐させてください。
@@ -274,8 +274,8 @@ freeagent_think で、この設計案を手順に分解してから検討して�
 | `answered` / `failed` | 回答した数 / 失敗した数。依頼した数と区別してください |
 | `agreement` | 結論の言い回しが似ている度合い。正答率ではありません |
 | `served_by` | 実際に答えたモデル（代替が効いた場合に元の指定と変わります） |
-| `cited_ok` | 本文を実際に注入した出典番号を少なくとも 1 つ引用したか。**文章が出典に裏付けられているかは検査していません** |
-| `unsupported_citations` | `agent` / `grounded` が返す、本文を実際に注入していない引用番号 |
+| `cited_ok` | `freeagent_agent` が返す、本文を実際に注入した出典番号を少なくとも 1 つ引用したか。**文章が出典に裏付けられているかは検査していません** |
+| `unsupported_citations` | `freeagent_agent` が返す、本文を実際に注入していない引用番号 |
 | `truncated` | トークン上限で回答が打ち切られた可能性。完全な回答として扱わないでください |
 | `timed_out` | 知識取得の締め切りに間に合わなかったソース |
 | `citations` / `citation_count` | `lookup` の引用はトップレベルの `citations` に統合されます |
@@ -301,7 +301,7 @@ freeagent_think で、この設計案を手順に分解してから検討して�
 | 回答が空 | 問いを短くするか、別モデルへ。`freeagent_diagnose` でエラー内訳を確認 |
 | OpenAlex だけ `503` / `429` | 匿名検索が制限されることがあります。他ソースの結果は利用可能です |
 | arXiv が `406` / `429` | 提供元の拒否・制限。間隔制御（3 秒）でも失敗する場合は他ソースで続行してください |
-| GitHub のコード検索だけ失敗 | `FREEAGENT_GITHUB_TOKEN` か `GITHUB_TOKEN` が必要です（コード検索はトークン必須） |
+| GitHub 検索が `403` / `429` になる | トークン未設定だと匿名の検索枠が狭いです。`FREEAGENT_GITHUB_TOKEN` か `GITHUB_TOKEN` を設定してください |
 | 検索結果が問いと合わない | 言語・検索語を変えてソースを絞る。英語で引くソース（arxiv / openreview / ia / nvd / terraform / zbmath）は日本語のままだと 0 件なので、HTTP を出さずに理由を返します |
 | `⏱` が付いた検索ソースがある | 知識取得の締め切り（`FREEAGENT_KB_DEADLINE`）に間に合いませんでした。問いを絞るか別ソースを指定してください |
 | 依頼した数より回答が少ない | 候補不足、推論失敗、クールダウンなど。`selection` とモデルごとのエラーを確認 |
@@ -378,7 +378,7 @@ freeagent_think で、この設計案を手順に分解してから検討して�
 
 | 変数名 | 対象 | メモ |
 |---|---|---|
-| `FREEAGENT_GITHUB_TOKEN`（または `GITHUB_TOKEN`） | github | コード検索は必須。リポジトリ / Issue 検索より厳しい枠です |
+| `FREEAGENT_GITHUB_TOKEN`（または `GITHUB_TOKEN`） | github | 任意。未設定は匿名の検索枠で、設定すると枠が広がります（検索対象はリポジトリ） |
 | `FREEAGENT_CINII_APPID` | cinii | このソースを使うなら必須（未設定は HTTP を出さない） |
 | `FREEAGENT_LIBRARIESIO_KEY` | librariesio | このソースを使うなら必須（未設定は HTTP を出さない） |
 | `FREEAGENT_ZBMATH_ACK=1` | zbmath | 利用規約への同意の申告（未設定は HTTP を出さない） |
@@ -426,7 +426,7 @@ freeagent_think で、この設計案を手順に分解してから検討して�
 | `arxiv` | プレプリントのメタデータ・アブストラクト | 3 秒間隔で直列化。英語の語で指定。プレプリントは査読済みとはなりません |
 | `crossref` | DOI・論文のメタデータ・公開されているアブストラクト | アブストラクトがない論文もあります |
 | `openalex` | 論文のメタデータ・被引用数・アブストラクト | 匿名検索の制限がある場合があります |
-| `github` | リポジトリ / Issue / コードの検索結果 | コード検索はトークン必須。ライセンス情報を含まない |
+| `github` | リポジトリ検索（`api.github.com/search/repositories`） | **リポジトリ検索のみ**（Issue / コード検索は対象外）。トークンは任意で、設定すると検索枠が広がる。ライセンス情報を含まない |
 
 ### 📘 明示指定で使う 24 ソース
 
@@ -561,7 +561,7 @@ PYTHONPATH=src python -m freeagent maintain [--backup] [--vacuum] [--prune-days 
 | `FREEAGENT_QUOTA_RPD` / `FREEAGENT_QUOTA_RPD_<PROVIDER>` | 0 | 1 日あたりの要求上限（0 で無効・原子的に予約） |
 | `FREEAGENT_HTTP_TOKEN` | 空 | HTTP の Bearer 必須化（空なら loopback の Host/Origin ガードのみ） |
 | `FREEAGENT_HTTP_ALLOW_HOST` | 空 | Host ガードで追加許可するホスト名 |
-| `FREEAGENT_HTTP_PORT` / `FREEAGENT_HTTP_HOST` | 8791 / 127.0.0.1 | 常駐ランチャ（`run_server.pyw`）の待ち受け |
+| `FREEAGENT_HTTP_PORT` / `FREEAGENT_HTTP_HOST` | 8791 / 127.0.0.1 | 常駐ランチャ（`run_server.pyw`）の待ち受け。**Windows の監視 VBS は 8791 / 127.0.0.1 固定前提**（変える場合は VBS 側も同じ値に直す必要あり） |
 | `FREEAGENT_ENV_FILE` / `FREEAGENT_KEEP_SESSION_ENV` | 空 | 常駐ランチャが読む追加の env ファイル / セッション env 除去の無効化 |
 | `FREEAGENT_ALLOW_AGENT` | 空 | `freeagent_delegate` の有効化（`1` で有効。既定は無効） |
 | `FREEAGENT_HERMES_BIN` | `hermes` | delegate が起動する Hermes CLI（パス or コマンド） |
