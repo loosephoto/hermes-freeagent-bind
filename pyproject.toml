@@ -1,33 +1,18 @@
+[project]
+name = "hermes-freeagent-bind"
+version = "1.0.0"
+description = "MCP server for Hermes Agent: parallel sub-LLM opinions, cited knowledge search, and a thinking ledger (stdlib only)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+freeagent = "freeagent.__main__:main"
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
-
-[project]
-name = "hermes-freeagent-bind"
-version = "0.55.3"
-description = "Hermes Agent の Free モデルをサブ LLM として並列に走らせ、外部知識（既定6＋明示指定24の30ソース）で根拠づける MCP サーバー"
-readme = "README.md"
-requires-python = ">=3.11"
-license = { text = "MIT" }
-authors = [{ name = "loosephoto", email = "loosephoto@users.noreply.github.com" }]
-keywords = ["mcp", "model-context-protocol", "streamable-http", "hermes-agent", "llm", "sub-llm", "free-models", "orchestration", "ai-agents", "grounding", "arxiv", "crossref", "openalex", "wikidata", "internet-archive", "qiita", "openreview", "python"]
-classifiers = [
-  "Programming Language :: Python :: 3.11",
-  "Programming Language :: Python :: 3.12",
-  "License :: OSI Approved :: MIT License",
-  "Topic :: Scientific/Engineering :: Artificial Intelligence",
-]
-# 実行時依存はゼロ（Python 標準ライブラリのみ）。第三者の import を足したらここに追加する。
-dependencies = []
-
-[project.urls]
-Repository = "https://github.com/loosephoto/hermes-freeagent-bind"
-
-[project.scripts]
-hermes-freeagent-bind = "freeagent_bind.server:main"
-
-[tool.setuptools]
-package-dir = { "" = "src" }
 
 [tool.setuptools.packages.find]
 where = ["src"]

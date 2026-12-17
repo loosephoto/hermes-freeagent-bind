@@ -5,11 +5,12 @@
 普段の会話を担当する AI（メイン LLM）が、必要なときだけ別のモデル（サブ LLM）へ相談したり、
 論文・百科事典・GitHub を調べたりします。**最終的な判断はメイン LLM が行います。**
 
-- Python 3.11 以上。サーバーの実行に追加ライブラリは不要です。
-- 13 個のツール。推論は **18 プロバイダ**（Nous / OpenRouter / NVIDIA NIM / Hugging Face / Groq / Cloudflare Workers AI / Gemini API / Vercel AI Gateway / Ollama Cloud / Z.ai（GLM）/ Mistral / ModelScope ＋ 無料枠の確認が必要な 6 社／**Hugging Face は既定 off**）、検索は **30 ソース（既定 6 ＋ 明示指定 24）** に対応します。
+- Python 3.11 以上。サーバーの実行に追加ライブラリは不要です（stdlib のみ）。
+- 13 個のツール。推論は **18 プロバイダ**（Nous / OpenRouter / NVIDIA NIM / Hugging Face / Groq / Cloudflare Workers AI / Gemini API / Vercel AI Gateway / Ollama Cloud / Z.ai（GLM）/ Mistral / ModelScope / Cerebras / SambaNova / Novita / SiliconFlow / LongCat / opencode Zen）、検索は **30 ソース（既定 6 ＋ 明示指定 24）** に対応します。
 - Free と判定されたモデル・無料クレジット枠を利用します。**無制限無料ではなく、提供元の利用枠・権限・契約条件が適用されます。**
+- 状態は SQLite（WAL）1 ファイルに保存します。stdio と Streamable HTTP の両方で動きます。
 
-**対象分野は科学（物理・数学・計算機）とプログラミングです。医学・生物学は対象外です。**
+**Hermes Agentが正式リリースに伴いhermes-freeagent-bindも正式リリース版になりました。**
 
 > **まず試すなら**：「出典つきで調べて」は知識検索、「この設計の弱点を別の AI にも聞いて」は相談です。
 > 検索や思考ノートの記録は、推論バックエンドがなくても使えます。別の AI に答えさせるには、
@@ -17,37 +18,36 @@
 
 ## 🧭 この README の読み進め方
 
-- **初めて使う**：[できること](#-できることできないこと) → [設定の4ステップ](#-はじめに設定する) → [会話の例](#-会話での頼み方)。
-- **検索先を選びたい**：[知識バックエンド](#-知識バックエンド)。追加ソースは使いたいものだけ指定します。
-- **動かない・回答が少ない**：[つまずいたとき](#-つまずいたとき) → [出力の読み方](#-出力の読み方)。
-- **設定を調整したい**：[API キー](#-api-キーの設定)・[環境変数](#-環境変数)。詳細な引数や計測記録は折りたたんであります。
-- **KANBAN のワーカーに使わせたい**：[KANBAN のワーカーから使うとき](#-kanban-のワーカーから使うとき)。プロファイルへの登録と並列時のプロセス数が要点です。
+- **初めて使う**：できること・できないこと → はじめに設定する → 会話での頼み方。
+- **検索先を選びたい**：知識バックエンド。追加ソースは使いたいものだけ指定します。
+- **動かない・回答が少ない**：つまずいたとき → 出力の読み方。
+- **設定を調整したい**：API キーの設定・環境変数。
+- **KANBAN のワーカーに使わせたい**：KANBAN のワーカーから使うとき。
 
 ## 📑 目次
 
-- [🎯 できること・できないこと](#-できることできないこと)
-- [🚀 はじめに設定する](#-はじめに設定する)
-- [🖧 5. 複数クライアントで 1 プロセスを共有する（HTTP モード・任意）](#5-複数クライアントで-1-プロセスを共有するhttp-モード任意)
-- [💬 会話での頼み方](#-会話での頼み方)
-- [🧰 どのツールを使うか](#-どのツールを使うか)
-- [🗂 サーバー自身の知識を読む（MCP Resources）](#-サーバー自身の知識を読むmcp-resources)
-- [🧠 複雑な問題を段階的に考える（freeagent_think）](#-複雑な問題を段階的に考えるfreeagent_think)
-- [📊 出力の読み方](#-出力の読み方)
-- [🔧 つまずいたとき](#-つまずいたとき)
-- [🚧 期待しないこと（実測に基づく）](#-期待しないこと実測に基づく)
-- [🔑 API キーの設定](#-api-キーの設定)
-- [📚 知識バックエンド](#-知識バックエンド)
-- [🤖 自動的に使わせたいとき](#-自動的に使わせたいとき)
-- [🤖 KANBAN のワーカーから使うとき](#-kanban-のワーカーから使うとき)
-- [🛑 停止・再開する](#-停止再開する)
-- [💾 データの保存と外部送信](#-データの保存と外部送信)
-- [⚙ 環境変数](#-環境変数)
-- [🧩 Hermes 以外で使うとき](#-hermes-以外で使うとき)
-- [🧪 検証・開発者向け情報](#-検証開発者向け情報)
+- 🎯 できること・できないこと
+- 🚀 はじめに設定する
+- 💬 会話での頼み方
+- 🧰 どのツールを使うか
+- 🧠 複雑な問題を段階的に考える（freeagent_think）
+- 📊 出力の読み方
+- 🔧 つまずいたとき
+- 🚧 期待しないこと
+- 🔑 API キーの設定
+- 📚 知識バックエンド
+- 🤖 自動的に使わせたいとき
+- 🤖 KANBAN のワーカーから使うとき
+- 🛑 停止・再開する
+- 💾 データの保存と外部送信
+- ⚙ 環境変数
+- 🧩 Hermes 以外で使うとき
+- 🧪 検証・開発者向け情報
+- 📄 ライセンス
 
 ## 🎯 できること・できないこと
 
-このサーバーは **MCP（AI に外部の道具を追加する仕組み）**で Hermes に接続します。
+このサーバーは **MCP（AI に外部の道具を追加する仕組み）** で Hermes に接続します。
 利用者が各ツールを直接操作するのではなく、会話を担当する AI が必要に応じて呼び出します。
 
 | この README での呼び方 | 意味 |
@@ -59,19 +59,19 @@
 | やりたいこと | できること | 注意点 |
 |---|---|---|
 | 設計案の見落としを探す | 同じ問いを複数のモデルに聞き、一致点・対立点を返す | 同じ誤りに賛成することもあります。多数決は正しさの保証ではありません |
-| 出典を探す | 30 の検索先（論文・百科・パッケージ・脆弱性・標準・議論・アーカイブ）から URL と説明を取得する | 検索結果の関連性・情報の正確さは別途確認が必要です。既定は6ソースで、追加は[明示指定](#-知識バックエンド) |
+| 出典を探す | 30 の検索先（論文・百科・パッケージ・脆弱性・標準・議論・アーカイブ）から URL と説明を取得する | 検索結果の関連性・情報の正確さは別途確認が必要です。既定は 6 ソースで、追加は明示指定 |
 | 出典を読ませて回答させる | 取得した説明やアブストラクトをサブ LLM に渡す | 論文の全文を読む機能ではありません。引用番号の検査も内容の正しさは判定しません |
-| 多数の文章を分類・要約する | 同じ指示を各要素へ並列適用し、必要なら統合する | `map` は 1 回最大 64 件。超過分は処理されず、先頭 64 件だけになるため、100 件なら分割してください。失敗した要素も確認してください |
-| 長い検討の続きを忘れない | 計画・仮説・改訂・分岐を思考ノートへ記録する | ノートは期限つきです。AI の知能が増えるわけではありません |
+| 多数の文章を分類・要約する | 同じ指示を各要素へ並列適用し、必要なら統合する | `map` は 1 回最大 64 件。超過分は処理されず、先頭 64 件だけになるため、100 件なら分割してください |
+| 長い検討の続きを忘れない | 計画・仮説・改訂・分岐を思考ノートへ記録する | AI の知能が増えるわけではありません |
 
 重要な決定や安全に関わる判断で、サブ LLM の回答をそのまま採用する用途には向きません。
 また、別のモデルへの相談は待ち時間を増やします。簡単な質問では使わない方が速いことがあります。
 
 ## 🚀 はじめに設定する
 
-必要なものは **Python 3.11 以上・Hermes Agent・このリポジトリのファイル**です。
+必要なものは **Python 3.11 以上・Hermes Agent・このリポジトリのファイル** です。
 Hermes の準備がまだなら、先に[公式ドキュメント](https://hermes-agent.nousresearch.com/docs/)でインストールしてください。
-以下は **Bash / Git Bash 用**のコマンドです。`<…>` は自分の環境の値に置き換えてください。
+以下は **Bash / Git Bash 用** のコマンドです。`<…>` は自分の環境の値に置き換えてください。
 
 ### 1. リポジトリを取得する
 
@@ -81,24 +81,25 @@ Hermes の準備がまだなら、先に[公式ドキュメント](https://herme
 git clone https://github.com/loosephoto/hermes-freeagent-bind.git
 cd hermes-freeagent-bind
 python --version
-python -c "import sys; from pathlib import Path; print(sys.executable); print(Path('src/freeagent_bind/server.py').resolve().as_posix())"
+python -c "import sys; from pathlib import Path; print(sys.executable); print(Path('src/freeagent/__main__.py').resolve().as_posix())"
 ```
 
-最後のコマンドで、Python とサーバーファイルの絶対パスが分かります。
-`pip install -e .` は不要です。Windows の `args` では `C:/…` のように `/` を使うと、JSON の `\` エスケープを避けられます。
+最後のコマンドで、Python とサーバー本体の絶対パスが分かります。
+このリポジトリは `PYTHONPATH=src` だけで動きます（`pip install -e .` は任意）。
+Windows の `args` や `PYTHONPATH` では `C:/…` のように `/` を使うと、JSON の `\` エスケープを避けられます。
 
-### 2. Hermes に登録する
+### 2. Hermes に登録する（stdio）
 
 ```bash
 hermes config set mcp_servers.freeagent-bind.command '<Python の絶対パス>'
-hermes config set mcp_servers.freeagent-bind.args '["<サーバーファイルの絶対パス>"]'
+hermes config set mcp_servers.freeagent-bind.args '["-m", "freeagent", "stdio"]'
+hermes config set mcp_servers.freeagent-bind.env.PYTHONPATH '<リポジトリ>/src'
 hermes config set mcp_servers.freeagent-bind.connect_timeout 45
 hermes config set mcp_servers.freeagent-bind.enabled true
-hermes config set mcp_servers.freeagent-bind.env.FREEAGENT_HARNESS hermes
 ```
 
-`FREEAGENT_HARNESS` は「Hermes から起動した」という目印です。なくても動きますが、判別不能のログが出ます。
 `hermes mcp add` は対話式なので、対話できない環境では上の `config set` を使ってください。
+`pip install -e .` した場合は `python -m freeagent` の代わりに `freeagent stdio` コマンドも使えます。
 
 ### 3. 相談も使うなら、推論の接続を用意する
 
@@ -106,7 +107,8 @@ hermes config set mcp_servers.freeagent-bind.env.FREEAGENT_HARNESS hermes
 
 - **Nous**：Hermes 側で Portal にログイン済みであることを確認し、別のターミナルで `hermes proxy start`。
   未ログインなら `hermes portal` でログインします。プロキシは動かしたままにします。
-- **API キーを使う方法**：OpenRouter / NVIDIA / Hugging Face など、使いたい提供元のキーを設定します。
+  `%LOCALAPPDATA%\hermes\proxy_token` があれば、サーバーが自動で読みます。
+- **API キーを使う方法**：OpenRouter / NVIDIA / Groq など、使いたい提供元のキーを設定します。
   全部のキーを用意する必要はありません（[入手先と設定方法](#-api-キーの設定)）。
 
 **別の提供元を使うなら、Nous プロキシの起動は必須ではありません。**
@@ -126,7 +128,7 @@ hermes mcp test freeagent-bind
 freeagent_lookup で「大規模言語モデル」を wikipedia と wikidata から調べて。
 ```
 
-**手順3で相談用の接続を用意した場合だけ、モデルの実応答も確認します。**
+**手順 3 で相談用の接続を用意した場合だけ、モデルの実応答も確認します。**
 
 ```text
 freeagent_ask で「接続できました」と一言だけ答えさせて。
@@ -134,106 +136,57 @@ freeagent_ask で「接続できました」と一言だけ答えさせて。
 
 検索は成功するのに相談だけ失敗する場合は、プロキシ・キー・利用枠を確認します。
 設定・キーの変更は実行中のサーバーには自動反映されません。**再起動が確実**です。
-最近の Hermes には `/reload-mcp` もあります（[公式 MCP 設定リファレンス](https://hermes-agent.nousresearch.com/docs/reference/mcp-config-reference#reloading-config)）。
 
 ### 5. 複数クライアントで 1 プロセスを共有する（HTTP モード・任意）
 
 **既定は stdio です（1 クライアント = 1 プロセス）。何も指定しなければ従来どおりです。**
 
-KANBAN のワーカーや複数の Bot から同時に使うと、stdio では**クライアントごとに別プロセス**が立ちます。
-永続ストア（モデル一覧・品質統計・クールダウン・クォータ・思考台帳・相談セッション・認証記憶）は
-ファイルロックと更新時刻検知でプロセス間でも共有されますが（v0.25.0・SPEC §6.23）、**メモリ上の知識検索キャッシュ・
-ホストごとのアクセス間隔・提供元ごとの同時実行枠（`PROVIDER_GATE`）はプロセスごとに分割**されます。
-そのため stdio を複数立てると、同じ検索先へ同時に投げたり同時実行枠がプロセス数ぶん倍増したりします（規約 28・55）。
-HTTP モードではこれらも含めて **1 プロセスを複数クライアントが共有**します。
+KANBAN のワーカーや複数の Bot から同時に使うと、stdio ではクライアントごとに別プロセスが立ちます。
+永続ストアは SQLite で共有されますが、プロセス内のレート制御・クールダウン中の待ち合わせは分かれます。
+HTTP モードでは **1 プロセスを複数クライアントが共有**します。
 
 ```bash
 # サーバーを HTTP モードで起動する（動かしたままにする）
-python src/freeagent_bind/server.py --transport http --port 8765
+PYTHONPATH=src python -m freeagent http --host 127.0.0.1 --port 8791
 ```
 
 ```bash
 # Hermes 側は url で登録する（command / args は使わない）
-hermes config set mcp_servers.freeagent-bind.url http://127.0.0.1:8765/mcp
-hermes config set mcp_servers.freeagent-bind.headers.x-freeagent-harness hermes
+hermes config set mcp_servers.freeagent-bind.url http://127.0.0.1:8791/mcp
+hermes config unset mcp_servers.freeagent-bind.command
+hermes config unset mcp_servers.freeagent-bind.args
+hermes config set mcp_servers.freeagent-bind.enabled true
 ```
 
-- 待受は既定で **127.0.0.1 のみ**。`--host 0.0.0.0` にするなら `--token <値>` を必ず付けてください
-  （付けないと同一ネットワークの誰でも呼べます）。認証は `Authorization: Bearer <値>` か `x-freeagent-token`。
-- **二重起動は意図的に失敗します**（状態が 2 つに割れると気づけないため）。別ポートは `--port` で指定します。
-- トランスポートは `--transport` / `FREEAGENT_TRANSPORT`（既定 `stdio`）。残りは `FREEAGENT_HTTP_*`（[環境変数](#-環境変数)）。
-- HTTP の起動は待受まで実測 463ms（同じ環境の import 単体は 101ms）。**stdio の起動時間は変わりません**
-  （`http.server` は HTTP のときだけ読み込みます）。
-- 共有されるのは**提供元ごとの同時実行枠・レート制限・統計**です。`FREEAGENT_MAX_WORKERS` は
-  並列処理の**呼び出しごとの上限**で、プロセス全体のスレッド数上限ではありません。複数要求では
-  スレッド数が増えますが、推論先への同時送信は共有された提供元ごとの枠が制御します。
-- HTTP では `FREEAGENT_HARNESS` の env が渡らないので、目印は**ヘッダ**で付けます（上の `headers`）。
-  付け忘れると「ハーネスを判別できません」のログが出ます（動作は変わりません）。
+`hermes mcp add freeagent-bind http://127.0.0.1:8791/mcp` でも登録できます。
+
+- 待受は既定で **127.0.0.1 のみ**。`--host 0.0.0.0` にするなら `FREEAGENT_HTTP_TOKEN` を必ず設定してください（未設定だと同一ネットワークの誰でも呼べます）。認証は `Authorization: Bearer <値>` です。
+- Host / Origin ガードがあり、loopback 以外の `Host` ヘッダや外部 `Origin` からの要求は 403 になります。
+- サーバーを再起動しても、クライアントが古い `Mcp-Session-Id` を持ったままで続けて呼べます（セッションを引き継ぎます）。
+- 死活確認は `GET /healthz` です（Host ガードのみ・Bearer 不要・秘密は返しません）。
 
 #### Windows で常駐させる（見張りつき・黒いウィンドウを出しません）
 
-手で起動したプロセスはログオフで消えるので、Windows では「ログオン時に起動し、落ちたら戻す」配線を置きます。
-**その配線は repo から生成できます**（機械固有のパスは引数で与えます。既定は `%LOCALAPPDATA%\hermes`）。
+手で起動したプロセスはログオフで消えるので、Windows では「ログオン時に起動し、落ちたら戻す」配線を置けます。
 
 ```bash
-python scripts/install_resident_windows.py                          # 表示のみ（1 バイトも書きません）
-python scripts/install_resident_windows.py --write --force           # 生成（worker / launcher / ログオン起動 / 切替スクリプト）
-python scripts/install_resident_windows.py --write --force --task    # 5 分ごとの見張りタスクも登録
+python scripts/windows/install_service.py --dry-run   # 何をするか表示だけ（書き込まない）
+python scripts/windows/install_service.py --start     # 配置・登録・即起動
 ```
 
-| 生成物 | 役割 |
+| 部品 | 場所 |
 |---|---|
-| `<hermes-home>\freeagent-service\run_server.pyw` | コンソールを作らない起動役（`pythonw.exe` から走ります） |
-| `<hermes-home>\freeagent-service\Hermes_Freeagent.vbs` | worker。待受済みなら何もせず終了（二重起動の防止） |
-| `Startup\Hermes_Freeagent.vbs` | ログオン時に worker を隠して起動 |
-| `…\apply_freeagent_http.sh` / `revert_freeagent_stdio.sh` | `hermes config` の切替と戻し |
-| `<hermes-home>\proxy-service\run_proxy.pyw` | Nous Portal プロキシ（`127.0.0.1:8645`）を非表示コンソールで起動・未認証時はスキップ |
-| `<hermes-home>\proxy-service\Hermes_Proxy.vbs` / `Hermes_Proxy_Launcher.vbs` | プロキシ用 worker と Startup 復元テンプレート |
-| `Startup\Hermes_Proxy.vbs` | ログオン時にプロキシ worker を隠して起動（`--no-proxy` でプロキシ側を省略可能） |
+| 監視・起動 VBS（WMI で生存確認、WinHttp で `/healthz` を確認、2 回連続無応答で再起動、`worker-8791.lock` で直列化） | `%LOCALAPPDATA%\hermes\freeagent-service\Hermes_Freeagent.vbs` |
+| サーバー起動（pythonw で黒窓なし。`.env` → `freeagent.env` を読み、セッション由来の env を落とす） | `<repo>\scripts\windows\run_server.pyw` |
+| サービス用 env（キーだけ。値は利用者が書く） | `%LOCALAPPDATA%\hermes\freeagent-service\freeagent.env` |
+| ログオン起動（委譲ランチャ） | `…\Startup\Hermes_Freeagent.vbs` |
+| 5 分ごとの監視タスク | `Hermes_Freeagent_Watchdog`（`schtasks`。wscript.exe で同じ VBS） |
+| ログ | `%LOCALAPPDATA%\hermes\logs\freeagent-autostart.log` / `freeagent-watchdog.log` |
 
-- **生存確認は WMI（`Win32_Process` のコマンドライン照合）**で行います。子プロセスを作らないので、
-  netstat のためのコンソールも生まれません。WMI が使えない環境では `WinHttp` の接続確認に落ちます。
-- **サーバー本体は `pythonw.exe`（GUI サブシステム）で起動し、ログはファイルへ直接追記**します。
-  `WshShell.Exec("cmd /c netstat …")` や `cmd /c … >> log` は**使いません**。子プロセスにコンソールが付き、
-  Windows 11（既定のターミナルが Windows Terminal）では**数分おきに黒いウィンドウが一瞬出ます**
-  （実測: 5 分周期の見張りで毎回 1 個。ウィンドウを隠す指定でも表示されました）。
-- **プロキシ（`run_proxy.pyw`）は `CREATE_NO_WINDOW (0x08000000) | CREATE_NEW_PROCESS_GROUP (0x00000200)` で起動し、`DETACHED_PROCESS (0x00000008)` は使いません**。`DETACHED_PROCESS` で起動された `python.exe` は「コンソール無し」になるため、`hermes_cli.main` の起動処理が呼ぶコンソール孫プロセス（`Scripts\python.exe` × 2、`cmd\git.exe` × 2）がそれぞれ新しくコンソールを割り当て、Windows 11 で 1 回の起動につき 4 個の黒い画面が表示されます（実測）。`CREATE_NO_WINDOW` なら親 `python.exe` の非表示コンソール（`conhost.exe 0x4`）を孫プロセスが継承するため黒い画面は 0 個になります。さらに `auth.json` に Nous Portal の有効な資格情報が無い（未ログイン・トークン失効）ときは起動前にスキップし、5 分おきの無駄な再起動ループを防ぎます。
-- 見張りは `schtasks` の 5 分間隔（`Hermes_Freeagent_Watchdog` / `Hermes_Proxy_Watchdog`）で、**生きて応答していれば何もしない**冪等な設計です。落ちていたときと、応答しなくなったときだけ起動します。
-- **見張りタスクは XML 定義で登録します**（`schtasks /create /xml`）。`/sc minute` の簡易登録は「バッテリー駆動では開始しない／バッテリーに切り替わったら停止する」が既定で有効になり、ノート PC では見張りが止まります（実測: 簡易登録のタスクは両方 True）。XML では両方 false・`StartWhenAvailable` true・繰り返しは無期限です。既に簡易登録したタスクは `--write --force --task` をもう一度実行すると置き換わります。
-- **応答しないサーバーも戻します**。プロセスの有無だけを見る判定は、固まったサーバーを「起動済み」と数え続けます。worker は毎ティック、待受ポートへ `WinHttp` で 1 回だけ接続し（`Connection: close` つき。無いとサーバーが接続確認のたびに `ConnectionResetError` を記録します・実測 1 回につき 1 件）、**2 ティック続けて答えなければ**そのプロセスを WMI で終了して起動し直します。1 回で落とさないのは、起動直後の数秒に見張りが当たることがあるためです。経過は `logs\freeagent-watchdog.log` / `logs\proxy-watchdog.log` に残ります（サーバーが開いているログには VBS から追記できません・実測）。連続回数は `freeagent-service\unresponsive-<port>.count` に持ち、答えた時点で消えます。
-- **Python は版番号順で選びます**。`tools\python-*` を文字列順で比べると `python-3.14.10` より `python-3.14.9` が上に来ます（実測: 生成器も worker もこの順で 3.14.9 を選びました）。数字の並びを数値として比べ、標準ライブラリ（`Lib\os.py`）の無い残骸フォルダと、実行形式でない `python.exe` は選びません。
-- **対象は python のプロセスだけ**です。目印の文字列を自分のコマンドラインに含むだけのシェル（検索や編集）は、起動済みの判定にも終了の対象にもなりません。プロキシは `--port` の一致で見分け、`--port` の無いコマンドラインは Hermes 既定の 8645 として扱います（別ポートのプロキシを巻き込みません）。
-- 二重起動の判定は、launcher が付ける目印 `freeagent-resident-<port>` と、旧来の
-  `server.py … --port <port>` の**両方**に当てます（片方だけだと、起動方式を変えた直後に二重起動します）。
-- 既定のポートは 8790 です（`--port` で変更できます。Hermes 側の `url` も同じ値にしてください）。
-
-#### Linux / macOS で常駐させる（`systemd --user` / `launchd`）
-
-Linux と macOS では、全 OS 共通の `scripts/install_resident.py` が `sys.platform` を自動判別して常駐配線を生成・登録します（Windows でも同じコマンドが使え、`install_resident_windows.py` と同じ生成物を出力します）。既定の `--hermes-home` は `~/.hermes` です。
-
-```bash
-python scripts/install_resident.py                          # 自動判別して表示のみ（1 バイトも書きません）
-python scripts/install_resident.py --write --force           # 生成（ランチャ / ユニット定義 / 切替スクリプト）
-python scripts/install_resident.py --write --force --task    # サービス登録・即時起動（systemctl --user / launchctl）
-python scripts/install_resident.py --write --force --task --restart  # Linux: 登録後に systemctl --user restart（下記「反映」参照）
-python scripts/verify_resident.py                            # 実 MCP 疎通（initialize / tools/list / tools/call・token 対応）
-```
-
-- **`--task` は稼働中のプロセスを再起動しません**: `systemctl --user enable --now` は稼働中の unit を再起動しないため、`--write --force --task` が成功しても**古い launcher / 古い `src/` を掴んだプロセスが残ります**（systemd 上は active のまま「成功に見えて未反映」）。生成物を反映するときは `--restart` を付けるか、後から `systemctl --user restart hermes-freeagent-bind.service hermes-proxy.service` を実行してください（macOS は `kickstart -k` が登録のたびに再起動、Windows は見張りタスクが待ち受けの応答を見て再起動します）。`--task` は unit の生成時刻が稼働プロセスの起動時刻より新しいとき、その旨を 1 行警告します。生成直後の自己検査には `systemd-analyze --user verify`（Linux・ツールがあるとき）が含まれ、壊れた unit 定義は `--task` の前に exit 1 で止まります。
-
-| 生成物 | 役割 |
-|---|---|
-| `~/.hermes/freeagent-service/run_server.py` | `~/.hermes/.env` と `freeagent.env` を読み、`~/.hermes/logs/freeagent-autostart.log` へ追記しつつ同一プロセスで HTTP サーバーを起動（**実環境の変数は上書きせず、`freeagent.env` は `.env` を上書きできる**。引用符つきの値でも `# ` 以降のインラインコメントは値に含めない） |
-| `~/.config/systemd/user/hermes-freeagent-bind.service`（Linux）<br>`~/Library/LaunchAgents/ai.hermes.freeagent-bind.plist`（macOS） | 自動起動・異常終了時の自動復旧（Linux: `Restart=on-failure` / macOS: `KeepAlive.SuccessfulExit=false`） |
-| `~/.hermes/freeagent-service/apply_freeagent_http.sh` / `revert_freeagent_stdio.sh` | `hermes config` の HTTP 切替と stdio への戻し |
-| `~/.hermes/proxy-service/run_proxy.py` | Nous Portal プロキシ（`127.0.0.1:8645`）を起動（`--no-proxy` で省略可能）。未認証時は 1 行だけ記録して待機し、認証後に `os.execvpe` で同一 PID のまま自動起動 |
-| `~/.config/systemd/user/hermes-proxy.service`（Linux）<br>`~/Library/LaunchAgents/ai.hermes.proxy.plist`（macOS） | プロキシ用ユニット定義 |
-
-- **Linux（SSH・ヘッドレス運用）**: ログアウトや SSH 切断後も常駐を維持するには `loginctl enable-linger "$USER"` を有効化してください（未有効の場合は `--task` 実行時に案内が出ます）。WSL では `/etc/wsl.conf` の `[boot] systemd=true` が必要です。
-- **macOS**: `LaunchAgents`（`gui/$(id -u)` ドメイン）として GUI ログインセッション単位で起動します。`PATH` には `/opt/homebrew/bin`・`/usr/local/bin`・`~/.local/bin`（uv tool / pipx の `hermes`）が入ります。**生成時に `<hermes-home>/logs` を作ります** — launchd は `StandardOutPath` の親ディレクトリを作らないため、無いとジョブが `last exit status = 78` で黙って終わるからです。`--task` は `launchctl print` の `state` / `last exit status` まで見て成否を出し、GUI セッションの無い所（SSH など）では「GUI ログインセッションで実行してください」を返します。
-- **Nous Portal 未認証時の `hermes-proxy` の見え方**: `run_proxy.py` は未認証時に `[launcher] skipped: Nous Portal not authenticated` を 1 行だけ記録して待機するため、`127.0.0.1:8645` は LISTEN せず `freeagent_models` では `nous` だけ `到達不可: Connection refused` と表示されます（異常ではなく待機状態です。`openrouter` / `nvidia` など他のプロバイダはそのまま使えます）。後から `hermes auth add nous` を実行すると自動的に待受を開始します。`--task` の実行時にログの末尾がこの待機 1 行と一致していれば「待機中」の note を出します。
-- **再起動直後の初回呼び出しは失敗することがあります**: 常駐サーバーを再起動すると Hermes 側 MCP クライアントの transport session が失効し、次の 1 回が `The MCP transport session … expired … outcome is UNKNOWN` になることがあります（読み取り専用の `freeagent_models` でも発生・**再送で成功**します）。切り替えの直後だけの既知の挙動で、続けて失敗するようなら `python scripts/verify_resident.py` で常駐プロセス側の疎通を先に確かめてください。
-- **設定切替後の Hermes 側への反映**: `apply_freeagent_http.sh` を実行しても、**すでに起動している Hermes プロセスは起動時の stdio 子プロセスを保持します**（自動ホットリロードはありません）。MCP 接続を持っているのは `hermes-gateway.service` のプロセスなので、**デスクトップアプリの再起動だけでは切り替わりません**（実測: アプリを入れ替えても gateway は古い PID のまま生き続け、stdio の子プロセスが残り、ライブ呼び出しの `harness.source` は `env` のまま）。切り替えるには、(a) デスクトップの `Settings → Tools/MCP` → **Reload**（プロセス再起動なしで config を読み直す）、(b) `systemctl --user restart hermes-gateway.service`、(c) OS 再起動、のいずれかが必要です。確認は `ss -tnp | grep ':8790'` に **ESTAB** が出るか（stdio なら 0 本）、`hermes mcp test freeagent-bind` が `Transport: HTTP` を返すか、ライブ呼び出しの `harness.source` が `header` になるかで行います。
+- 待ち受けは `127.0.0.1:8791`（`FREEAGENT_HTTP_PORT` / `FREEAGENT_HTTP_HOST` で変更可）。
+- 死活確認: `GET /healthz` → `{"ok":true,"name":"hermes-freeagent-bind","version":"1.0.0","tools":13,"pid":…,"uptime_s":…,"port":8791,"sessions":…}`。
+- 常駐ランチャは起動時に `%LOCALAPPDATA%\hermes\.env` と `%LOCALAPPDATA%\hermes\freeagent-service\freeagent.env` を読みます（既存の環境変数は上書きしません）。
+- **Linux / macOS 用の常駐配線は同梱していません。** `PYTHONPATH=src python -m freeagent http --host 127.0.0.1 --port 8791` を systemd `--user` などで常駐させてください。
 
 ## 💬 会話での頼み方
 
@@ -265,387 +218,49 @@ freeagent_map で、以下のタイトル 30 件を各 1 行に要約して。
 ```text
 freeagent_think で、この設計案を手順に分解してから検討して。
 前提が変わったら改訂し、別案は分岐して採用・棄却を記録して。
-別のモデルへの反論依頼は、重要なステップだけにして。
 ```
 
 ## 🧰 どのツールを使うか
 
-**まずは4つだけ覚えれば十分です。** 検索結果なら `lookup`、第二意見なら `ask`、
+**まずは 4 つだけ覚えれば十分です。** 検索結果なら `lookup`、第二意見なら `ask`、
 複数の意見なら `panel`、検討の記録なら `think`。出典を渡して回答まで頼むなら `grounded` を使います。
 
 | 目的 | ツール | 使い分け |
 |---|---|---|
 | モデルを探す・応答できるか確かめる | `freeagent_models` | `probe=true` は実際の推論を行い、利用枠を消費します |
-| 1 モデルに下読み・下書きを頼む | `freeagent_ask` | 第二意見を 1 回だけ欲しいとき |
-| 同じ問いを複数モデルに聞く | `freeagent_panel` | 一致点・食い違いを知りたいとき |
-| 複数の問いを複数モデルに当てる | `freeagent_fanout` | プロンプト×モデルの比較。プロンプトは最大 16 件、組合せは既定で最大 40 呼び出し（`FREEAGENT_MAX_CALLS_PER_RUN`）。超過分は**実行せず**、件数を `prompts_dropped` に返します |
-| 出典を読ませてから答えさせる | `freeagent_grounded` | 検索＋サブ LLM の回答 |
+| 1 モデルに下読み・下書きを頼む | `freeagent_ask` | 第二意見を 1 回だけ欲しいとき。model 省略時は品質統計から選抜 |
+| 同じ問いを複数モデルに聞く | `freeagent_panel` | 一致点・食い違いを知りたいとき。`refine` で 1 つに統合も可 |
+| 複数の問いを複数モデルに当てる | `freeagent_fanout` | プロンプト×モデルの比較。プロンプトは最大 16 件、合計は既定で最大 40 呼び出し |
+| 出典を読ませてから答えさせる | `freeagent_grounded` | 検索＋サブ LLM の回答。`search_query` で検索語を分離可能 |
 | 出典つきの検索結果だけを取る | `freeagent_lookup` | LLM による生成なし。`limit` は各ソースの件数 |
-| 同じ指示で多数の要素を処理する | `freeagent_map` | 最大 64 件（`FREEAGENT_MAX_MAP_ITEMS`）。**超過分は実行せず**、件数を `items_dropped` に返します。`reduce` で追加の統合処理 |
-| 前提を更新しながら往復相談する | `freeagent_consult` | 1 回だけなら panel。深い討論は待ち時間が増えます |
-| 計画・仮説・改訂・別案を記録する | `freeagent_think` | [思考ノートの使い方](#-複雑な問題を段階的に考えるfreeagent_think) |
-| サブが自分で知識検索する | `freeagent_agent` | 読み取り専用の調査ループ。ステップ上限があります |
-| 失敗の理由・遅さを記録から知る | `freeagent_diagnose` | 決定論（モデル呼び出し 0 回・ネットワーク 0 回）。`traces` を窓（既定 7 日）で集計し、成功率・失敗理由の内訳・上位のエラー文・遅延の分位（p50/p90/p95/p99）・モデル別の遅さ・**呼び出し単位の内訳（`run`）**・直近の失敗・次の一手を返します |
-| 依頼してよいかの裁定・完了報告の検査 | `freeagent_admit` | 決定論（モデル呼び出し 0 回）。受付の認可（ポリシー版つき）と、`ready` に証拠を要求する検査。**作業の状態は持ちません**（KANBAN が持ち主） |
-| Hermes 本体を別プロセスで動かす | `freeagent_delegate` | **既定では無効**。フルツールを使うため、許可すると実作業の副作用もありえます |
+| 同じ指示で多数の要素を処理する | `freeagent_map` | 最大 64 件。超過分は実行されず `items_dropped` に件数を返します。`reduce` で統合 |
+| 前提を更新しながら往復相談する | `freeagent_consult` | discuss / review。`main_reply` で同じ `session_id` を再開。再開時はクールダウン中のモデルを外します |
+| 計画・仮説・改訂・別案を記録する | `freeagent_think` | 下の節を参照 |
+| サブが自分で知識検索する | `freeagent_agent` | 読み取り専用の調査ループ。回答の `[n]` を根拠番号と照合 |
+| 失敗の理由・遅さを記録から知る | `freeagent_diagnose` | 決定論（モデル呼び出し 0 回・ネットワーク 0 回）。traces を集計 |
+| 依頼してよいかの裁定・完了報告の検査 | `freeagent_admit` | 決定論（モデル呼び出し 0 回）。受付の判定と `report` の形だけの検査 |
+| Hermes 本体を別プロセスで動かす | `freeagent_delegate` | **既定では無効**（`FREEAGENT_ALLOW_AGENT=1` で有効）。実作業の副作用がありえます |
 
 複数モデルを使うツールは、`models` を省略すると、資格情報・品質統計・クールダウンなどを考慮して候補を選びます。
 **選んだ全モデルの応答を保証するものではありません。** 初回は `size=2` 程度で試すと切り分けやすくなります。
 
 モデルを固定したい場合は、`freeagent_models` が返す `ref`（`provider/model`）を使います。
-`ask` / `map` は単数の `model`、`panel` などは配列の `models` です。
-HF はモデル ID の末尾に `:提供元` / `:fastest` / `:cheapest` を付けて経路を選べます（`:free` は提供元名として扱われます）。
+廃止・不適合だったモデル（404 / 422 など）は一定時間（既定 6 時間）選抜から自動で外れます。
 
-### 🧪 「仕様どおりか」と「品質」を分けて査読する（2 段）
+## 🧠 複雑な問題を段階的に考える（freeagent_think）
 
-`mode="review"` に **`basis`（仕様・計画）** を渡すと、1 段目が**仕様適合**、2 段目が**品質**になります。
-段を分けるのは、「品質は悪くないが要件を満たしていない」下書きが 1 段の査読をすり抜けるためです。
+`freeagent_think` は、長い検討の途中経過を SQLite に記録する「思考台帳」です。
+同じ `session_id` に追記していくことで、前の手順を消さずに改訂・分岐・仮説の検証を残せます。
 
-```text
-freeagent_consult(mode="review", draft=<下書き>, basis=<仕様・計画>, size=2)
-```
+- `plan`：手順の一覧。再送すると `id` と `done` を継承し、抜けた項目は `retired` になります。
+- `subgoal` / `subgoal_done`：計画のどの項目に紐づく思考かを示します。
+- `revises_thought`：以前の思考を改訂（古い思考は改訂済みとして残ります）。
+- `branch_from_thought` / `branch_id` / `resolve_branch`：代替案を分岐して探索し、採用・棄却を記録します。
+- `kind="hypothesis"` と `tests_hypothesis` / `hypothesis_status`：前提や原因を仮説として検証します。
+- `view=true`：台帳の現在の状態を読み戻します。
+- `verify` / `propose_alternatives`：要所だけ別モデルの反証・別案を得ます（推論の接続が必要）。
 
-返るもの:
-
-- `compliance_summary`: `compliant` / `partial` / `noncompliant` / `unknown`（判定を名乗らない）/ `blocking`
-- `findings_summary`: 5 軸の重要度（`critical` / `required` / `optional` / `nit` / `unknown`）と `blocking`
-- **どちらかの `blocking` が立ったら差し戻し**。`noncompliant` と判定なしは、品質が軽くても止めます
-- 再開時は問い・下書き・仕様・`main_reply` が同じ適合結果だけを再利用します。未査読の失敗・クールダウン中の枠は `unreviewed` として残り、blocking になります。指紋のない旧結果も安全側で再査読します。
-- 保存済みの要求モデルや、再利用する査読に実際に回答したモデルが現在の `exclude` または `FREEAGENT_MODEL_EXCLUDE` に含まれる場合、再開を中止します。除外を見直すか、別のモデルで新しいセッションを開始してください。
-
-`basis` を渡さなければ従来どおり 1 段（品質だけ）です。上流へ送る前に `sk-` などの秘密は伏せられ、
-件数が `redactions` に出ます。
-
-### 🚦 頼まれたかを裁定し、完了の証拠を検査する（`freeagent_admit`）
-
-「誰が頼めるか」と「完了を名乗る資格があるか」は**モデルに聞かずに決めます**（呼び出し 0 回）。
-
-```text
-freeagent_admit(triggers=[{source:"github", thread:"gh:o/r#12", trigger_id:"evt-1",
-                          actor:"loosephoto", kind:"mention", scope:"issue"}])
-freeagent_admit(action="report", report={kind:"ready",
-                                         evidence:{commands:[{cmd:"python -m unittest", result:"pass"}]}})
-```
-
-- 既定は **`observe`**。推測候補（bot など）は `would_accept` として記録だけされ、`list_recent` で読めます
-- 同じ `(source, thread, trigger_id)` は replay して**二重起票しません**
-- `ready` に証拠が無い／失敗が混ざる場合は `accepted: false` と `next_action` が返ります
-- **作業の状態（作業中・完了）は KANBAN が持ち主**です。このツールは状態機械を持ちません
-
-### 🚦 Free モデルを増やしても 429 を踏まない仕組み
-
-複数モデルを使うツールは、必ず**提供元ごとの同時実行枠**を通ります。枠を超えた呼び出しは
-**429 を踏む代わりに順番待ち**し、待ち上限（`FREEAGENT_GATE_WAIT_S`・既定 20 秒）を過ぎたら
-その枠を**脱落として返します**（黙って消しません）。
-
-| 何ができるようになったか | 実測（この環境・8 モデル） |
-|---|---|
-| `models` に 8 件を明示すると **8 件すべて走る**（以前は `size` 既定 3 で 3 件に切り落とされていた） | 旧 3 件 → 新 8 件 |
-| `size` の上限 6 → 8（`FREEAGENT_MAX_SUB_MODELS`） | `freeagent_panel(size=8)` が在庫 8 体で走る |
-| `models: ["all"]` で在庫の全 Free（対話モデル）を 1 語で展開 | 8 モデルの panel が 1 回で走る |
-| 並列度（スレッド）4 → 8。**提供元が違えば同時に走る** | 同一提供元は枠で直列化（枠待ち 2〜4 件を実測） |
-| 429 を受けたらその提供元の枠を 1 本減らし、成功が続けば 1 本戻す | 枠 8 → 429 で 7 → 6 へ自動縮小 |
-| **日次の上限**（宣言したもの）を使い切る前に止める | `FREEAGENT_QUOTA_LIMITS=openrouter:rpd=1000` なら 1 日 1,000 回を超えない（UTC 境界で戻る） |
-| 429 が続いたらクールダウンを延ばす | 60 → 180 → 600 秒（同じ相手を毎分叩かない） |
-| 選抜が「観測 1 件の幸運」に負けない | 旧: n=1 成功が n=50・90% を上回った → 新: Beta 事後で下回る |
-
-結果は `structuredContent.concurrency` に載ります（`per_provider` の `limit` / `cap`、`waited_total`、
-`reduced_total`、`scope` は「このプロセスの累計」）。`slot_waited` は**その呼び出しで枠待ちした件数**です。
-
-トークン上限を宣言した場合、予約済み量も含む残量に合わせて `max_tokens` を縮小します。ask / map / fanout / panel / grounded / consult は縮小・利用量不明・精算失敗を `quota_accounting` に表示します。予約データの形式が不正な場合は状態を保持して送信を停止します。クォータ報告だけが失敗した場合は取得済みの回答を保持し、`quota_report_error` と本文に警告を出します。入力のバイト数は推定であり、提供元の実使用量の上限を保証しません。使用量不明やプロセス停止時の予約は自動解除されません。旧版と新版を同じ状態ファイルで同時に使わないでください。
-
-予約が残った場合は、**対象の処理が本当に終了したことを確認してから**手動で精算できます。実行中の予約を精算すると上限を超える恐れがあります。既定は表示のみで、`--apply` まで状態は変更しません。
-
-```bash
-python scripts/quota_reconcile.py --json  # 予約 ID と推定量の一覧
-python scripts/quota_reconcile.py --settle <provider> <reservation-id> --confirm-inactive
-python scripts/quota_reconcile.py --settle <provider> <reservation-id> --confirm-inactive --apply
-```
-
-実使用量を確認できない場合は予約量を精算時点の使用量として保守的に計上します。提供元で実使用量を確認できた場合のみ `--actual-tokens N` を指定できます。`N=0` は使用量なしとして解除するため、確認できない場合には使わないでください。
-
-**429 の主因はモデル単位の upstream capacity**（`The requested model is temporarily at capacity upstream`）で、
-こちらの同時数を下げても 0 にはなりません。枠は「自分で撒いた 429」を減らす一次防護であって、
-提供元の在庫が尽きている場合（例: `This model is no longer free`）は 404 として別に返ります。
-
-### ♻️ 同じ呼び出しは 1 回だけ流す（重複合流）
-
-`freeagent_map` や `freeagent_fanout` へ**同じ要素・同じプロンプト**を 2 つ以上渡すと、その分だけ
-同じモデルを何度も呼んでいました。いまは **1 回のツール呼び出しの中の完全な重複**を 1 本に畳みます。
-
-| 渡したもの | 上流の呼び出し | 結果（この環境・実モデル） |
-|---|---|---|
-| `items: ["alpha", "alpha"]` | **1 回** | 行は 2 件返る（壁 **1.3 秒**） |
-| `items: ["alpha", "beta"]` | 2 回 | 畳まない（壁 **4.4 秒**） |
-| `items: ["alpha", "alpha", "alpha", "beta"]` | 2 回 | 行は 4 件（`coalesced_calls: 2`） |
-
-- **畳むのは完全一致だけ**です。`(モデル, プロンプト, system, max_tokens, temperature, kind)` の
-  どれか 1 つでも違えば畳みません。**モデルが違えば畳まない**のが要点で、「同じ問いを N 体へ投げる」
-  `panel` / `consult` の多様性は壊れません。
-- 畳んだことは**隠しません**。行に `coalesced: true`、要約に `coalesced_calls: N`、本文に
-  「※ 同じ呼び出しが N 件あり、上流へは 1 回だけ流しました（同じ結果を配っています）」が出ます。
-- **1 回のツール呼び出しの中だけ**で畳みます（プロセスをまたぐ答えキャッシュではありません）。
-  `scripts/measure_quality.py --repeat` のばらつき測定は畳まれません（測定器は `S.call_model` を
-  直接呼ぶため）。
-- 合流を待つ側には上限があります（`FREEAGENT_COALESCE_WAIT`）。超えたら**待たずに自分で取りに行く**ので、
-  固まることはありません。`FREEAGENT_COALESCE=0` で丸ごと止められます。
-
-### 🪜 タスクの重さでモデルを選び分ける（タスク分類カスケード・任意）
-
-**既定は off**です。有効にすると、呼び出しの形から層を決めて並べ方を変えます（`FREEAGENT_ROUTING=auto`）。
-
-| 層 | いつ選ばれるか | 並べ方 |
-|---|---|---|
-| `light` | `map` / `ask` で `max_tokens` が小さい（既定 400 以下）短い入力 | 実績のある**速い**モデルから |
-| `long` | 入力が長い（既定 6,000 文字以上） | 途中で**打ち切られにくい**モデルから |
-| `reason` | それ以外（panel / consult / grounded / think の検証） | 品質順（従来と同じ） |
-
-- **分類のために余分なモデル呼び出しはしません**（呼ぶと枠と待ち時間を使うだけなので、入力の形で決めます）。
-- 迷ったら `reason`（品質順）に倒します＝層を分けたことで品質が落ちる事故を避ける設計です。
-- 選んだ層は結果の `selection.cascade_tier` に出ます（`off` のときも `"off"`）。
-- A/B を取るときは層を強制できます: `FREEAGENT_ROUTING_TIER=light` など（未知の値は無視）。
-
-**実測（探索的・n=2・各条件 2 反復・実モデル 7 体・Free 枠）**: `map`（3 要素の抽出・`max_tokens` 200）で
-
-| | 選ばれたモデル | 壁時計（中央値） | 抽出の一致 |
-|---|---|---|---|
-| off | `laguna-s-2.1` | 17.0 秒 | 6/6 |
-| `auto`（light 層） | `solar-mini4`（暖機 0.8 秒の最速） | **10.8 秒（−37%）** | 6/6 |
-
-`panel`（reason 層）は**選抜が off と同一**（`solar-mini4` + `laguna-s`）で、壁 3.8 → 3.5 秒・正答 2/2 のまま
-＝層を分けても品質側の挙動は変わらない。**n=2 の小標本なので方向づけの結果**として扱い、
-既定は off のまま（`auto` にするかは各自の在庫と用途で決める）。
-
-### 🔗 回答を 1 つに統合する（`freeagent_panel` の `refine`）
-
-`refine: true` を付けると、参加したモデルの回答を**別のモデルが 1 つに統合**します（MoA の集約層）。
-平均ではなく「対立点は事実確認して決める」指示で、`refined` に `model` / `conclusion` / `confidence` /
-`text` を返します。統合役は**参加していないモデル**の最上位を優先し、全員参加のときだけ最上位が兼務します
-（`reason` にどちらかを書きます）。
-
-```
-freeagent_panel({question: "...", models: ["all"], refine: true})
-```
-
-- 呼び出しは **参加数 + 1**（実測: 6 体 + 統合 1 = 7 呼び出し・16〜21 秒。panel だけなら 12〜28 秒）
-- 統合が失敗しても**パネルの結果は返します**（`refined.error` に理由。黙って落としません）
-- 統合役の呼び出しも提供元の枠・クォータ・統計を通ります（`calls` に合算）
-- 参加回答 `answer` は 1500 文字、統合回答 `text` は 2000 文字を超えると省略記号付きで切り詰めます。
-  各回答の `text_truncated` はサーバー側の文字数切断、従来の `truncated` は上流のトークン切断です。
-  上限ちょうどは切断せず、文字数は Unicode コードポイント数です。
-
-### 📊 オーケストレーションを測る（`scripts/measure_quality.py`）
-
-「何人集めるか・どう統合するか」は**品質でしか比べられません**（速度は `measure_kb.py`、自発率は
-`measure_adoption.py` が見ます）。期待値を宣言したケースで、戦略ごとの正答率・無回答率・呼び出し数・
-秒・不確実性（クラスタ熵）を出し、基準戦略との**対応のある差・95% 信頼区間・McNemar の p 値**まで出します。
-
-```bash
-python scripts/measure_quality.py                        # 生成 12 件（帯 1/2/3・各 4 件）・5 戦略
-python scripts/measure_quality.py --cases builtin        # 従来の 10 問（易問）
-python scripts/measure_quality.py --per-tier 12 --repeat 2 --calibrate
-python scripts/measure_quality.py --strategies single,panel --json
-python scripts/gen_cases.py                              # ケースだけ生成（API 呼び出しゼロ・検算つき）
-```
-
-- 戦略: `single`（1 体）/ `panel`（多数決）/ `moa`（提案 → 統合）/ `refine`（**サーバーの `refine` 実装**）/ `cascade`（2 体で一致したら打ち切り）
-- **ケースは自前生成**（`scripts/gen_cases.py`）。割合・速度と単位・連立合同式・包除＋否定・整数区間・
-  LaTeX 分数の 6 系統を、**正解を計算しながら**作ります（外部データセットを同梱しないので再配布の
-  心配が無く、件数を無限に増やせます）。生成した答えは**別経路で再計算して検算**しています
-- **難易度の帯は事前登録**（tier 1/2/3 を同数）。結果を見てから測る帯を選ぶのは選択バイアスなので、
-  自動調整はしません（診断したいときだけ `--per-tier` を変えて**両方**報告してください）
-- 採点は `freeagent_bind.grading`（純関数）: **最終回答を抽出してから厳密比較**します。
-  LaTeX 分数・`%`・単位・桁区切り・区間/集合（`[-6,-3)` と `{-6,-5,-4}` は同じ）を正規化します
-- **切断された回答はラベル付きでも `no_answer`** とし、誤答と別に数えます。無回答は既定で 1 回だけ再質問します
-  （`--no-retry` で無効化）。切断票は多数決・一致率・クラスタ熵から除外します。
-  `refine` の評価では、上流のトークン切断とサーバー側の文字数切断のどちらも未完成と判定します。
-  記録の `truncated` は元応答、`retry_truncated` は再質問、`effective_truncated` は採点した応答の状態です。
-  `original_*` / `retry_*` / `effective_*` はモデルや応答の出所を区別します（再質問先は元モデルと異なる場合あり）。
-- `--pool` / `--per-tier` / `--max-tokens` / `--repeat` は正の整数を指定し、戦略を重複指定できません。
-  `refine` を含む場合の `--max-tokens` は 16〜4000 です。
-- `--calibrate` で確信度も答えさせ、**Brier / ECE**（校正誤差）を出します
-- 結果は `<state>/quality.jsonl` に追記（`--no-write` で止まる）。**実呼び出し**なので Free の枠を使います
-- **二値の正答率で小さな差を主張しないこと**。実測（paired McNemar・検出力 80%）: 10 ポイント差の検出に
-  300〜400 ケース必要、5 ポイント差は 1000 件超で事実上不可能。**連続指標なら 30〜50 件で d=0.5** を検出できます
-
-## 🗂 サーバー自身の知識を読む（MCP Resources）
-
-ツールの説明（`tools/list`）は**起動時に丸ごとモデルへ渡る**ので、変化の遅い長い知識をそこへ置くと
-毎回の入力が重くなります。そこで v0.22.0 から、**サーバー自身の知識を MCP の Resources として公開**して
-います（呼ばれたときだけ読まれる別チャネル）。Hermes では `list_resources` / `read_resource` として
-自動で見えます（サーバーが `capabilities.resources` を宣言しているため）。
-
-| URI | 内容 |
-|---|---|
-| `resource://freeagent/api-rules` | どのツールをどの場面で使うか／失敗時の `next_action` の読み方／待ち時間と上限 |
-| `resource://freeagent/sources` | 知識ソースの在庫（既定 6 種と明示指定 24 種の別） |
-| `resource://freeagent/providers` | 推論プロバイダと「何を入れれば使えるか」（**鍵の値は出しません**） |
-| `resource://freeagent/result-shape` | `content` / `structuredContent` の契約、引用の位置 |
-| `resource://freeagent/skills` | スキルの目録（どれを・いつ読むか。v0.37.0） |
-| `resource://freeagent/skills/plan` | 計画の型（2〜5 分・対象・検証方法／改訂・分岐・仮説） |
-| `resource://freeagent/skills/review` | 査読の型（4 行・重要度・5 軸・質問の上限・2 段） |
-| `resource://freeagent/skills/debug` | デバッグの型（症状→再現→仮説→証拠→修正） |
-| `resource://freeagent/skills/grounded` | 出典つきで答える型（英語の検索語・`metadata_only`・該当なし） |
-
-- 内容は**実装の登録簿から生成**します（ソース数・プロバイダ数を文書に書き写さないので、増やしても古くなりません）。
-- v0.37.0 から、**手順書（`skills/*`）も同じチャネル**に置いています。ツール定義を増やさずに、
-  長い手順を「必要なときだけ読む」形にできます（読んでも上流のモデルは呼ばれません）。
-- v0.38.0 から `completion/complete`（**リソース URI の補完**）に対応しています。MCP の仕様上、
-  補完できるのは `ref/prompt` と `ref/resource` だけで、ツール引数の補完は規格にありません。
-- 読み出しは**ネットワークを出しません**（登録簿と環境変数だけで組み立てます。1 回読むたびに
-  プロバイダへ一覧要求を出すと、上流の枠を使ってしまうため）。
-- 未知の URI は `-32002`（resource not found）を返します。
-
-## 🧠 複雑な問題を段階的に考える（`freeagent_think`）
-
-**考えた内容を 1 ステップずつ記録する「思考ノート」です。** 手順の分解・過去ステップの書き直し・別案への
-寄り道・仮説の検証を、ノートが**番号つきで覚えて**おきます。会話が長くなって文脈が圧縮されても、
-Hermes を再起動しても（既定の保存期限内なら）続きから再開できます。
-
-### ✅ できること
-
-| やりたいこと | メイン LLM への頼み方（例） | ノートに残るもの |
-|---|---|---|
-| **問題を手順に分解する** | 「まず観測・仮説・検証・対策の 4 段に分けて」 | 計画（サブ目標）と達成状況 ✅ / □ |
-| **考えが変わったら前のステップを直す** | 「#1 の前提が違ったので改訂して」 | 元のステップは消さずに「改訂済み」と印を付ける |
-| **別の案を試す（分岐）** | 「#2 から別案に分岐して検討して」 | 分岐（どこから分かれたか・未決着／採用／棄却／統合） |
-| **ステップ数の見込みを変える** | 「思ったより長くなりそう。全体を 8 ステップに」 | 見積りの推移（見積りを超えたら自動で引き上げ） |
-| **仮説を立てて確かめる** | 「原因の仮説を立てて」→「確かめた結果、仮説は外れ」 | 仮説ごとの状態（未検証／支持／反証／保留） |
-| **別のモデルに反論してもらう** | 「このステップを独立したモデルに検証させて」（`verify`） | 判定（妥当／要修正／根拠不足）・反論・見落とし |
-| **別のモデルに別案を出してもらう** | 「他の可能性も別のモデルに挙げさせて」（`propose_alternatives`） | 代替案（1 体あたり最大 3 件） |
-| **ノートを読み返す** | 「さっきの思考ノートを見せて」（`view`）／長い台帳は「現行の道筋だけ見せて」（`brief`） | 何も書き込まない |
-
-引数の名前を覚える必要はありません。**やりたいことを普通の言葉で頼めば、メイン LLM が引数に直して
-呼び出します**（詳しい引数は[下の一覧](#-引数の一覧)）。
-
-### 🤝 メインとサブの役割分担
-
-**考えるのはメイン、ノートを付けるのはこのツール、サブ（Free モデル）は外部のチェック役**です。サブが
-自分でノートを付けることはありません。
-
-| 役割 | 担当 | すること |
-|---|---|---|
-| 考える（分解・改訂・分岐・仮説） | **メイン LLM** | ステップの中身を書き、どの案を採るかを決める |
-| 記録する | **このツール** | 番号・計画・分岐・仮説の状態を覚える。存在しない番号を指定されたら推測で補わずにエラーで返す |
-| 反論する（`verify`） | **サブ**（メイン以外のモデルを選んで使う） | そのステップの弱点・見落としを探す（同意を集める役ではない） |
-| 別案を出す（`propose_alternatives`） | **サブ**（検証役とも別のモデル） | 今の道筋とは違う可能性を挙げる。採るかどうかはメインが決める |
-
-サブにはノート全体ではなく**今生きている道筋だけ**を見せます（改訂済みのステップ・棄却した分岐は見せない）。
-検証者と同じモデルが同じ呼び出しの別案担当にならないようにし、ローテーション履歴は原則として直近12件を保持します。1回の呼び出しで12件を超えた場合、その回のモデルはすべて次の検証または別案の選抜まで保持します（通常ステップを挟んでも保持）。並行更新が疑われる場合は保存時の履歴と今回のモデルをすべて保持するため、一時的に12件を超えます。後続の非並行の選抜では12件、または今回の担当者が12件を超える場合はその全件まで戻します。選抜ごとの世代を比較するため、履歴が変わって元の順序に戻る場合も現行版同士では並行更新を検出します。旧版との混在運用は保証せず、読み取りだけで観測した TTL の失効は再起動や別プロセスには引き継がれません。古い履歴を省略したときは `notes` で通知し、古いモデルは再選択される場合があります。同時に選抜を始めた呼び出し同士が同じモデルを選ぶことは防ぎません。
-**メインとのモデル重複は利用者側でも確認してください。** サーバーはメインのモデル ID を照合していないため、
-同じモデルをメインにも使う場合は `exclude` で外します。サブにもノートを持たせないのは、呼び出しが増えて遅くなることと、メインの前提に引きずられて
-「独立したチェック役」でなくなるためです。
-
-### 🔍 使い方の流れ（例: API が急に遅くなった原因を探す）
-
-```
-freeagent_think で、API の p99 遅延が 3 倍になった原因を探して。
-まず「観測を集める・仮説を立てる・仮説を検証する・対策を決める」に分解して。
-原因の仮説を立てたら、独立したモデルに反論させて、他の可能性も別のモデルに挙げさせて。
-確かめた結果は仮説に記録して、外れたら別案に分岐して続けて。
-```
-
-メイン LLM はおおよそ次の順に呼び出します。
-
-1. 計画を立てる → `計画: 0/4 達成` が表示される
-2. 仮説「原因は新しい ORM の N+1 クエリ」を立て、反論と別案を依頼する（下の出力例）
-3. 「クエリ数は変わっていない」→ 仮説を**反証**として記録（`仮説: #2 反証`）
-4. 別案「コネクションプールの枯渇」へ**分岐**（`分岐: b1（#2 から・未決着）`）
-5. 決着したら分岐を**採用／棄却**として記録し、最後に結論をまとめる
-
-### 👀 表示の見方
-
-実際のバックエンドで上の 2 まで進めたときの出力です（一部省略）。
-
-```
-思考 #2（記録 2 件 / 分岐 0 / 修正 0） / 見積り総数 4
-計画: 0/4 達成
-  □ 1. 観測を集める
-  □ 2. 仮説を立てる（#2）
-  □ 3. 仮説を検証する
-  □ 4. 対策を決める
-仮説: #2 未検証
-  • #1: 観測・仮説・検証・対策の4段に分解する
-  • #2 [仮説]: デプロイ直後から悪化。原因は新しい ORM の N+1 クエリ
-検証（独立 2/2 体）: 妥当 0 / 要修正 0 / 根拠不足 2 / 確信度平均 65.0
-  ◦ nous/poolside/laguna-s-2.1:free: 根拠不足
-      反証: 新しい ORM が導入されたタイミングと p99 遅延の悪化タイミングの一致を示す具体的な証拠が…
-      見落とし: ORM 以外の要因（インフラリソース変更、データ量増加、キャッシュ無効化…）
-代替案（独立 1/2 体・3 件）:
-  ◇ nous/upstage/solar-pro4:free: 「N+1」という前提を外し、クエリプラン変更、インデックス欠落、…
-  ✗ nous/stealth/space-bunny-alpha: TimeoutError: timed out
-```
-
-| 表示 | 意味 |
-|---|---|
-| `計画: 0/4 達成`、`✅` / `□` | サブ目標の達成状況。`（#2）` はそのサブ目標を扱ったステップの番号 |
-| `仮説: #2 未検証` | 仮説の状態。確かめると `支持` / `反証` / `保留` に変わる |
-| `[#5 で改訂済み]` | 後のステップで書き直された（消さずに残している）。サブにはもう見せない |
-| `分岐: b1（#2 から・未決着）` | 別案の道筋。決着すると `採用` / `棄却` / `統合` になる。`棄却` の分岐はサブに見せない |
-| `見積り総数 4（自動で引き上げ）` | 全体で何ステップかかりそうかの見込み。ステップ番号が見込みを超えたので自動で引き上げた |
-| `検証（独立 2/2 体）` | 反論役として選んだ 2 体のうち、実際に答えたのが 2 体 |
-| `妥当 / 要修正 / 根拠不足` | 反論役の判定。**多数が「妥当」でも正しいとは限りません** |
-| `代替案（独立 1/2 体・3 件）` | 別案役 2 体のうち 1 体が答え、3 件の案が出た |
-| `✗ モデル名: エラー` | 答えられなかったモデル。**脱落も隠さず表示**します |
-| `検証なし（台帳のみ）` | サブを呼んでいない（ノートに書いただけ）。「検証済み」ではありません |
-| `【台帳の閲覧（記録なし）】` | 読み返しただけ。何も書き込んでいない |
-| `【台帳の閲覧（記録なし・要約）】` | `brief` 付きで読んだ。現行の道筋だけを出し、省いた件数は下の行に表示する |
-
-### ⏱ 速さの目安（過去の実測）
-
-| 使い方 | サブの呼び出し | 時間 |
-|---|---|---|
-| ノートに書くだけ（既定） | 0 回 | **ほぼ 0 秒** |
-| 反論（`verify`）＋別案（`propose_alternatives`） | 2 体 ＋ 2 体 | **約 24 秒**（うち 1 体はタイムアウトで脱落） |
-
-測定した環境での例であり、現在の応答時間を保証しません。
-
-**サブを呼ぶのは頼んだステップだけです。** 全ステップで反論させると 1 ターンが分単位になるので、
-「ここが怪しい」という要所に絞るのがおすすめです。
-
-### 🩹 うまくいかないとき
-
-| 症状 | 理由 | どうする |
-|---|---|---|
-| 「〜は台帳にありません」と返る | 存在しない番号・分岐・仮説・サブ目標を指定した（推測で補わない仕様） | エラーに付く `known_thoughts` / `known_branches` の中から選び直す。このときノートには何も書かれていない |
-| 「この思考は台帳に記録していません」と返る | 反論・別案を頼んだが、サブに到達できなかった（プロキシ停止など） | `hermes proxy start` を確認するか、反論・別案なしで書き直す。検証されていない前提を積まないため、書かずに返している |
-| 「セッションは見つかりません」と返る | 期限切れ、または別の ID | `view=true` の閲覧はエラー。思考の追加なら新規ノートとして始まるので、返された ID を使う（時計の逆行時の制約は下記） |
-| 「思考数が上限」と返る | 1 冊あたり 24 ステップまで | 新しいノートに分ける（`FREEAGENT_THOUGHT_MAX_STEPS` で変更可） |
-
-思考台帳の期限は壁時計で判定します。同じプロセスでは観測した時刻を戻さず、他プロセスが対象行を更新しない限り、
-期限切れの行を時計逆行で再表示しません。ただし読み取りだけでは期限切れをディスクへ書かないため、
-再起動後や別プロセスでは、時計が戻ると削除前の行が再表示され得ます。成功した書き込みで期限切れ行が除去されれば、その状態は共有されます。
-時計の大幅な先行は早すぎる失効や、時計が追いつくまでの新規行の寿命延長を招き得ます。旧版と同じ台帳を
-同時に使う場合の安全性は保証しません。
-
-### 📋 引数の一覧
-
-<details>
-<summary>上級者向け：思考ノートの引数を開く</summary>
-
-閲覧（`view=true`）以外では `thought` が必要です。通常はメイン LLM が設定します。
-
-| 目的 | 引数 |
-|---|---|
-| 基本 | `thought`（ステップの内容・必須）、`session_id`（続けるノート。省略すると新規）、`question`（解いている問い） |
-| 分解 | `plan: ["…", …]`（最大 12・送り直すと計画の改訂。同じ文言の項目は達成済みのまま。**超えるとエラー**）、`subgoal: n`、`subgoal_done: true` |
-| 改訂 | `revises_thought: n`（`is_revision: true` は付けても付けなくてもよい） |
-| 分岐 | `branch_from_thought: n`（新しい分岐では必須）、`branch_id`（最大 40 文字。省略すると `b1`、`b2`… を自動で付け、付けたことを表示。**40 文字を超えると切り詰めずエラー**） |
-| 分岐の決着 | `resolve_branch: "b1"`（最大 40 文字）+ `branch_status`（`adopted` 採用 / `abandoned` 棄却 / `merged` 統合 / `open` 再開） |
-| 仮説 | `kind: "hypothesis"`、検証は `tests_hypothesis: n` + `hypothesis_status`（`supported` 支持 / `refuted` 反証 / `inconclusive` 保留） |
-| ステップ数 | `thought_number`（省略すると末尾＋1）、`total_thoughts`（見込み。増やしても減らしてもよい。省略するとノートの値を引き継ぐ）、`next_thought_needed: false`（結論に入る） |
-| サブに頼む | `verify: true`（反論）、`propose_alternatives: true`（別案）、`size`（人数・既定 2・最大 4）、`models` / `prefer` / `exclude`、`max_tokens` |
-| 読み返す | `view: true` + `session_id`（大きい台帳は `brief: true` を併用すると現行の道筋だけを返す。省いた件数は `omitted`）。`session_id` の代わりに `card` でも読める |
-| KANBAN のカードに紐づける | `card: "t_xxxx"`（KANBAN のワーカーが自分のカード ID を入れる。**同じ card で呼び続けると同じノートを継続する**ので `session_id` を覚えていなくてよい。`view: true` + `card` でそのカードの道筋を読み戻せる（ワーカーとは別プロセスのメインセッションからも同じ card で読める＝後から思考を監査できる）。**カードの完了・ブロックは `kanban_complete` / `kanban_block`** で行い、このノートは書き換えない） |
-
-`subgoal` の参照先が並行更新によって保存時に変わった場合は記録せずエラーを返します。台帳を読み直して再試行してください。
-
-次の一手の提案（「未検証の仮説があります」「未決着の分岐が 2 本あります」など）は、画面の表示ではなく
-メイン LLM 向けの `structuredContent.suggestions` に入ります。
-
-</details>
-
----
+モデルを呼ばずに記録だけする使い方もできます（検索と同じく、推論バックエンドなしで動きます）。
 
 ## 📊 出力の読み方
 
@@ -653,70 +268,21 @@ freeagent_think で、API の p99 遅延が 3 倍になった原因を探して�
 合意度や確信度が高くても、正しいと確認できたわけではありません。
 
 画面用の日本語は `content`、AI が読み取る詳細データは `structuredContent` に入ります。
-以下の項目名は、詳細なツール結果を確認するときの手引きです。
-
-### 📇 モデル一覧は「利用候補」であって「生存保証」ではない
-
-| 表示・項目 | 意味 | これだけでは分からないこと |
-|---|---|---|
-| `✓ openrouter …` / `ready=true` | キーが設定され、一覧を取得できている（nous はキー不要） | キーの有効性、クレジット残量、個別モデルの応答可否 |
-| `未設定 → 検索のみ` | 一覧は取れるが、推論用のキーがない | キーを入れた後に実際に回答できるか |
-| `到達不可` | 一覧を取得できない。理由を表示する | 「モデルが存在しない」とは限らない |
-| `Free候補` / `usable_now`（今すぐ使用可） | キーなどの条件を満たす**サブLLM に使える**候補数。`usable_now` は**クールダウン中と直近 404/410（廃止）を除いた**数 | **未検証モデルを含むため、実際に答えられる数ではない**。`Free候補` と `usable_now` の差は `cooling`（件数）と `gone_models`（理由つき）で説明できる |
-| `non_chat_candidates` | 埋め込み・ガード/安全分類器・画像/音声生成など、サブLLM に使えないモデルの件数 | 自動選抜からは外れるが、一覧には表示する（実測例: 複数プロバイダを設定した環境で Free 102 件中 30 件。キーを設定したプロバイダが増えるほど増えます） |
-| `probe=alive` | 生存確認で実際に回答した | 次の呼び出しでも成功するとは限らない |
-
-生存確認は会話で「Free 候補を少数だけ `probe=true` で確認して」と頼めます。
-大量に確認すると時間・無料枠を使うので、初回は 2〜4 件程度で十分です。
-
-| 生存確認の判定 | 意味 | 扱い |
-|---|---|---|
-| `alive` | 実際に回答した | 候補に残す |
-| `slow` | タイムアウト・空応答 | 残す。遅いだけかもしれない |
-| `gone` | 404 / 410（未有効・廃止など） | 今回の確認結果から除外 |
-| `auth` | 401、または認証・権限の署名を持つ 403 | 除外。認証失敗は提供元単位で既定 15 分記憶 |
-| `error` | 429 / 5xx / 402、提供元・CDN 由来の 403 など | 残す。「応答確認済み」ではない |
-
-### ⏳ 既定モデルの鮮度（廃止は既定から外し、理由つきで残す）
-
-`model` を省略した `ask` は**既定モデル**を使います。Free の在庫は日々入れ替わるので、既定が廃止済みの
-モデルを指したままになると、`HTTP 404: Not found for account …` で落ちます（実測: 同じ失敗が続くと
-クライアント側が MCP サーバーを約 43 秒停止する）。
-
-- **直近 404/410（gone）のモデルは自動選抜と既定から外します**。判定は観測の記録
-  （`model_stats.json`）に残した「最後に廃止だった時刻」と「最後に応答があった時刻」の比較で、
-  新しい応答があれば解除されます。
-- **除外は `FREEAGENT_GONE_TTL_H`（既定 24 時間）で切れます**。提供元の都合で消えたモデルが戻ることも
-  あるので、永久には外しません（期限が切れたら次の失敗でまた記録されます）。
-- **在庫からは消しません**。`freeagent_models` は `gone`（件数）と `gone_models`
-  （`ref` / `reason` / `age_s` / `retry_in_s`）を返し、各行の `freshness` に
-  `last_ok_at` / `last_gone_at` / `probed_at` を付けます（記録が無い項目は省略）。
-  行そのものは既定で伏せますが、`include_gone=true` で含められます（件数は `query.gone_hidden`）。
-- **429（枠）は廃止ではありません**。在庫に残し、既定の選抜では後回しにします。
-- **空応答は廃止ではありません**。思考モデルは `max_tokens` が小さいと本文 0 で終わります。
-  生存確認の既定を 16 から **64 トークン**へ上げ、空応答は `slow`（残す）と判定します。
-- 明示指定（`model` / `models`）は廃止でも試します（復活の確認）。そのときは `selection.notes` に
-  「直近 404/410」と出ます。
-
-### 🔎 回答・引用・脱落を見る
 
 | 項目・表示 | 読み方 |
 |---|---|
 | `answered` / `failed` | 回答した数 / 失敗した数。依頼した数と区別してください |
-| `independent_sources` | panel が返す、実際に応答した異なる実モデルの数。モデル間の誤りが統計的に独立という意味ではありません |
 | `agreement` | 結論の言い回しが似ている度合い。正答率ではありません |
-| `confidence_mean` | モデル自身が申告した確信度の平均。精度の測定値ではありません |
-| `served_by` / `fell_back` | 実際に答えたモデル / 代替モデルに切り替わったか |
-| `cited_ok` | 本文を実際に注入した出典番号を少なくとも1つ引用したか。**文章が出典に裏付けられているかは検査していません** |
-| `unsupported_citations` | agent / grounded が返す、本文を実際に注入していない引用番号（予算切れも含む） |
-| `✗` / `×` | モデルや検索ソースの失敗。成功分だけで判断できるか確認してください |
-| `⏱` / `timed_out` | 知識取得の締め切りに間に合わなかったソース |
-| `citations` / `citations_in_results` | `lookup` の引用は**トップレベルの `citations` に統合**（`results[source]` の中に同じ引用を重ねて返しません。`citations_in_results: false` が「統合済み」の印。件数は `citation_count` と同じ） |
+| `served_by` | 実際に答えたモデル（代替が効いた場合に元の指定と変わります） |
+| `cited_ok` | 本文を実際に注入した出典番号を少なくとも 1 つ引用したか。**文章が出典に裏付けられているかは検査していません** |
+| `unsupported_citations` | `agent` / `grounded` が返す、本文を実際に注入していない引用番号 |
 | `truncated` | トークン上限で回答が打ち切られた可能性。完全な回答として扱わないでください |
+| `timed_out` | 知識取得の締め切りに間に合わなかったソース |
+| `citations` / `citation_count` | `lookup` の引用はトップレベルの `citations` に統合されます |
+| `selection` | 選ばれたモデルと理由（`resumed_from` / `dropped_cooling` など） |
+| `free_models` / `providers` | `freeagent_models` の在庫と、各提供元が使える状態か |
 
-並列相談では、代替先が他の枠や `exclude` に重なる場合、その枠を脱落として返します。
-モデルを重複させて依頼数を埋めるより、**実際に得られた意見の数を正直に示す**設計です。
-Hugging Face の同じモデルは、提供元サフィックスの有無や違いにかかわらず、選抜と代替先の独立性判定では同一と扱います。旧 consult セッションの保存枠や再利用する査読結果に同一モデルの重複がある場合は、重複を示して再開を拒否します。別モデルを選び新規セッションを始めてください。過去の査読者を避ける際、非 HF の ID は厳密に照合します。明示 `exclude` と `FREEAGENT_MODEL_EXCLUDE` の基底 ID 指定は従来どおりサフィックス付きも除外します。料金の判定は別で、nous / OpenRouter の `:free` は有料版とは別の ID です。
+モデル一覧は「利用候補」であって「生存保証」ではありません。`freeagent_models` で `probe=true` を使うと実際に回答するか確認できますが、利用枠を消費します。初回は 2〜4 件程度にしてください。
 
 ## 🔧 つまずいたとき
 
@@ -729,665 +295,100 @@ Hugging Face の同じモデルは、提供元サフィックスの有無や違�
 | 検索はできるが相談だけ失敗する | 推論の接続問題です。キー未設定なら設定。Nous を使うなら `hermes proxy start` |
 | `nous` が `WinError 10061` | ローカルプロキシが停止しています。他プロバイダが使えるなら全体は止まりません |
 | `401`、認証を示す `403` | キー・トークン権限を確認。HF では **Make calls to Inference Providers** が必要。変更後は再起動 |
-| HF の一部だけ `400 model_not_supported` | その提供元はこのモデルを配信していません（HF の設定で提供元を切っている場合もあります）。`:提供元` を外すか `:fastest` / `:cheapest` を試す |
-| HF が `402` | HF アカウントの推論クレジットが 0（キーや権限の問題ではありません）。PRO の月次クレジットか前払いクレジットが必要で、`FREEAGENT_HF_CREDITS=1` だけでは直りません |
-| NVIDIA が `404` / `410` | 未有効・廃止など。一覧の件数を信用せず、少数を `probe=true` で確認 |
+| NVIDIA が `404` / `422` | 未有効・廃止・不適合のモデルです。サーバーは自動で 6 時間選抜から外します（`FREEAGENT_DEAD_MODEL_TTL`）。一覧の件数を信用せず少数を `probe=true` で確認 |
 | `429` / クールダウン | 枠や頻度の制限。待つ、`size`・並列度を減らす、別モデルへ。プローブの連打は避ける |
-| 10 秒で `TimeoutError` | 接続（TCP / TLS）が上限に届かなかった場合です。生成が長いだけなら、ヘッダ待ちは読み取り上限まで待てます。下の説明を参照 |
-| 回答が空 | サーバーはトークン予算を上げて 1 回だけ自動再試行します。問いを短くするか、別モデルへ。予算を増やすと遅延も増えます |
-| OpenAlex だけ `503` / `429` | 匿名検索が制限される場合があります。`OPENALEX_API_KEY` を設定。成功した他ソースは利用可能 |
-| arXiv が `406` | 提供元の拒否。間隔制御と最大 3 回の再試行でも失敗する場合があります。他ソースで続行 |
-| GitHub のコード検索だけ失敗 | `GITHUB_TOKEN` / `GH_TOKEN` が必須（10 req/分。リポジトリ / Issue 検索は 30 req/分で別枠）。不要なら `github_kind="repo"` / `"issue"` |
-| GitHub のコード検索が「該当なし」 | 索引は default branch のみ・384KB 未満・直近 1 年に活動のあるリポジトリなどに限られます。「探して出ない」は「存在しない」ではありません。`repo:` `path:` `language:` `filename:` を付けて絞ってください |
-| 検索結果が問いと合わない | 言語・検索語を変えてソースを絞る。英語の問いを日本語 Wikipedia へ投げると別の記事が返る場合があります |
-| `⏱` が付いた検索ソースがある | 取得は裏で継続。成功してキャッシュに入った後、同じ条件の問いを再実行すると返ることがあります |
-| 依頼した数より回答が少ない | 候補不足、推論失敗、代替候補の重複回避など。`selection.notes` とモデルごとのエラーを確認 |
-| 思考ノートが見つからない | 期限切れ・ID 違い。閲覧はエラー、思考の追加なら新規開始。時計逆行時の制約は思考ノートの節を参照 |
-| AI が自分から使わない | 登録だけで自動利用は保証されません。まず会話でツール名を指定。必要なら[自動利用の設定](#-自動的に使わせたいとき) |
-| ログに「ハーネスを判別できません」 | stdio は `FREEAGENT_HARNESS=hermes`、HTTP は設定の `headers` に `x-freeagent-harness: hermes` を入れて再起動。判別不能でも動作は変わりません |
-| HTTP モードが起動しない（ポート使用中） | 二重起動は意図的に失敗します。`--port` を変えるか、動いているプロセスを止めます |
-| HTTP で `401` | `--token` を設定したのにヘッダを送っていません。`Authorization: Bearer <値>` を付けます |
-| HTTP で `404 session not found` | セッションが期限切れです（既定 30 分・`FREEAGENT_HTTP_SESSION_TTL`）。クライアントは initialize からやり直します |
-| HTTP で「ハーネスを判別できません」 | HTTP では env が渡りません。設定の `headers` に `x-freeagent-harness: hermes` を入れます |
+| タイムアウトする | 下の「タイムアウトの考え方」を参照。`FREEAGENT_KB_DEADLINE`（知識検索全体）と `FREEAGENT_HTTP_TIMEOUT`（1 要求）を見直す |
+| 回答が空 | 問いを短くするか、別モデルへ。`freeagent_diagnose` でエラー内訳を確認 |
+| OpenAlex だけ `503` / `429` | 匿名検索が制限されることがあります。他ソースの結果は利用可能です |
+| arXiv が `406` / `429` | 提供元の拒否・制限。間隔制御（3 秒）でも失敗する場合は他ソースで続行してください |
+| GitHub のコード検索だけ失敗 | `FREEAGENT_GITHUB_TOKEN` か `GITHUB_TOKEN` が必要です（コード検索はトークン必須） |
+| 検索結果が問いと合わない | 言語・検索語を変えてソースを絞る。英語で引くソース（arxiv / openreview / ia / nvd / terraform / zbmath）は日本語のままだと 0 件なので、HTTP を出さずに理由を返します |
+| `⏱` が付いた検索ソースがある | 知識取得の締め切り（`FREEAGENT_KB_DEADLINE`）に間に合いませんでした。問いを絞るか別ソースを指定してください |
+| 依頼した数より回答が少ない | 候補不足、推論失敗、クールダウンなど。`selection` とモデルごとのエラーを確認 |
+| 思考ノートが見つからない | `session_id` の違いを確認。閲覧はエラー、思考の追加なら新規開始 |
+| AI が自分から使わない | 登録だけで自動利用は保証されません。まず会話でツール名を指定。必要なら「自動的に使わせたいとき」 |
+| HTTP モードが起動しない（ポート使用中） | 別のプロセスが 8791 を使っています。`--port` を変えるか、動いているプロセスを止めます |
+| HTTP で `401` | `FREEAGENT_HTTP_TOKEN` を設定したのにヘッダを送っていません。`Authorization: Bearer <値>` を付けます |
+| HTTP で `403` | `Host` / `Origin` がループバック以外です。`FREEAGENT_HTTP_ALLOW_HOST` を使うか、ブラウザ以外の正しい Host で呼びます |
 
 ### ⏳ タイムアウトの考え方（接続と読み取りを分離）
 
-`FREEAGENT_CONNECT_TIMEOUT` は既定 10 秒、`FREEAGENT_READ_TIMEOUT` は既定 180 秒です。
-**接続（TCP と TLS ハンドシェイク）の間だけ**が接続上限の対象で、応答ヘッダの待ち時間と本文の読み取りは
-読み取り上限まで待てます。生成完了までヘッダを返さない Nous ローカルプロキシでも、
-`max_tokens` を増やした長い生成が 10 秒で打ち切られることはありません。
+`FREEAGENT_HTTP_CONNECT_TIMEOUT`（既定 5 秒）は **接続（TCP / TLS）の上限** で、
+名前解決で見つかった全 IP アドレスでこの予算を共有します。沈黙する IP が混じっていても待ち時間は 5 秒で頭打ちです。
+`FREEAGENT_HTTP_TIMEOUT`（既定 60 秒）は 1 回の HTTP 要求の読み取り上限です。
 
-- 接続できないホストへは、これまでどおり接続上限（既定 10 秒）で fail fast します。
-- 応答が読み取り上限を超えて止まった回は失敗します。`max_tokens` を下げるか、
-  `FREEAGENT_READ_TIMEOUT` を上げてください。
-- **`connect_timeout`（MCP 起動時の上限）とは別の設定です。**
+- 知識検索全体の締め切りは `FREEAGENT_KB_DEADLINE`（既定 8 秒）で、遅いソースは `⏱` として打ち切られ、残りのソースは影響を受けません。
+- ツール呼び出し全体の壁時計予算は `FREEAGENT_CALL_BUDGET`（既定 240 秒）です。
 
-実装と回帰テストの詳細は [SPEC.md](SPEC.md) の「5. 呼び出し」にあります。
-
-### ⏳ 長い呼び出しの進捗が見える（`notifications/progress`）
-
-`fanout` / `panel` / `consult` / `map` / `agent` / `models(probe=true)` のように**複数を並列に走らせる呼び出し**は、
-1 件回収するごとに **`notifications/progress`** を 1 件送ります（`progress` に回収済みの件数、`total` に本数、
-`message` に短いラベル）。予算切れで打ち切ったときは `message: 予算切れで打ち切りました` を 1 件足すので、
-**途中で黙って止まったようには見えません**。
-
-- **送るのは、クライアントが要求に `_meta.progressToken` を付けたときだけ**です（MCP 仕様: トークンの無い
-  要求に進捗を送ってはならない）。Hermes はツール呼び出しごとに `progress_callback` を渡すので、対応して
-  いるクライアントでは自動的に送られます。付けてこないクライアントには**1 件も送りません**（実測）。
-- 送り先は transport で違います。stdio は stdout に 1 行（`WRITE_LOCK` の内側）、HTTP はセッションの
-  SSE 待ち行列（`GET` の `text/event-stream`）です。
-- 進捗は**表示のためだけ**で、結果はこれまでどおり応答本文と `structuredContent` に入ります。
-  `FREEAGENT_PROGRESS=0` で止められます。
-- **クライアントの待ち時間は延びません**。MCP の進捗によるタイムアウト延長（`resetTimeoutOnProgress`）は
-  各 SDK で**既定 false** で、延長の本筋は Tasks の領域です。ここは「長い処理が生きていることを見せる」
-  ための保険として入れています（打ち切りは `FREEAGENT_CALL_BUDGET` が従来どおり担います）。
-
-実装と回帰テストは [SPEC.md](SPEC.md) の「4.6 進捗通知」と `tests/test_progress.py` にあります。
-
-### 🚫 失敗の後に同じ呼び出しを繰り返さない
-
-失敗応答の `structuredContent.next_action` に、状況（`kind`）・助言（`advice`）・代替手段が入ります。
-認証は設定を直し、429 は待つか別モデルへ、接続不可は復旧するまで代替の検索などで続行します。
-**接続不可・タイムアウトでは、推論の品質統計・トレース・クールダウンを記録しません。**
-ただし通常のモデル側の失敗（429 など）は記録します。思考ノートの記録だけの呼び出しは、推論接続がなくても保存できます。
-
-## 🚧 期待しないこと（実測に基づく）
+## 🚧 期待しないこと
 
 **この MCP を入れても「超高性能」にはなりません。** メインの能力を置き換えるのではなく、
 追加の意見と出典を集め、検討の道筋を残すための補助です。
 
 | 期待されやすいこと | 実際の制約 |
 |---|---|
-| モデルが多ければ必ず正しい | 同じ誤りを共有する場合があります。小型モデルに限らず、Free 候補の品質はまちまちです |
-| 並列なら会話全体が速くなる | 独立処理を並列化できますが、相談を追加すると総時間はむしろ増えることがあります |
-| 出典があれば誤りが消える | 検索元の誤り・関連性不足は残り、LLM の解釈・推論も間違いえます |
-| 生存確認すれば以後は失敗しない | モデル・権限・利用枠は変わります。過去の応答は次の成功を保証しません |
-| 在庫に載っていれば使える | 一覧は提供元の申告で、廃止・未有効・アカウント単位の提供終了が混ざります（実測: Free 71 件のうち 7〜8 件が 404/410）。既定選抜は直近の廃止を避けますが、**未検証の在庫は生きている保証がありません** |
-| 思考ノートが自動で考えてくれる | 中身を書くのはメイン LLM。ノートは保存と参照を担当します |
-| 登録すれば必ず自動的に使う | ツール選択はメイン LLM と設定に依存します |
-| Internet Archive で日本語を検索できる | IA のメタデータ検索は日本語（CJK）クエリを拒否します（実測 10/10 が `QUERY_NOT_READY`）。英語の語で指定してください |
-| Qiita を未認証で連続検索できる | 未認証は 60 回/時です。同じ問いはキャッシュで即返りますが、別の問いは 1 分待ちます（`FREEAGENT_QIITA_TOKEN` で 1,000 回/時・3.6 秒間隔） |
-| OpenReview で日本語のまま引ける | 索引は英語です（実測 0 件）。日本語（CJK だけ）の問いは HTTP を出さずに理由を返します。またこの提供元は一部の経路で自動アクセスのチャレンジ（403）を返すため、時間を置いても取れないときは arxiv / openalex を使ってください |
-| HTTP にすれば大量並列をさばける | 共有できるのはキャッシュ・レート制限・統計・**提供元ごとの枠**です。枠はプロセス内のカウンタなので、クライアントを増やすと上流への合計はその分増えます（1 プロセスに寄せるほど枠が効きます） |
-| HTTP なら安全に外へ出せる | 既定は 127.0.0.1 のみ・トークンなしです。`--host 0.0.0.0` にするときは必ず `--token` を付けてください。TLS は提供しません |
-| HTTP で複数マシンから共有できる | 単一ホスト前提です（ループバック）。複数マシン間の調整はしません |
-| サーバー起点の通知が必ず届く | SSE（`GET`）を張ったセッションにだけ届きます。張らないクライアントでは、警告は最初のツール結果に載ります（stdio と同じ） |
-| 正式名称で引けば必ずその記事が返る | ja.wikipedia の検索順位は語によって大きく崩れます（実測: 「大規模言語モデル」は記事があるのに 20 件中 19 位）。**タイトルが問いと完全一致する記事だけ**を先頭に昇格させる対策を入れてありますが、それ以外の並びは提供元の順位のままです |
-| 曖昧な語でも分野を当ててくれる | 分野が複数ある語は外れます（実測: wikidata の `Transformer` は 1 位が「変圧器」で、機械学習の項目は 2 位。**言語を en にしても電気機器が 1 位なので直りません**）。分野を指定したいときは問いに文脈語を足すか、openalex / crossref を使ってください |
-
-**過去の実測例（環境・モデル・時間帯で変動します）**：4 体の panel は 14〜20 秒、
-多段討議を含む 1 ターンは 3 分 52 秒でした。思考ノートの記録だけならサブ呼び出しは 0 回、
-反論＋別案を付けた回は約 24 秒で、提案者 2 体のうち 1 体がタイムアウトしました。
-速度の保証や、現在のモデル全体の性能評価ではありません。
-
-<details>
-<summary>開発者向け：過去の起動時間・ツール定義サイズの計測記録</summary>
-
-バックエンド拡張時のローカル実測（2026-10-02、同一Python、各7回の中央値。
-起動〜initialize〜tools/list〜終了を含むため、起動単体の保証値ではありません）:
-
-| 測定 | 第3段階HEAD（28f89d1） | 第4段階追加後 | 推論プロバイダ追加後 | CiNii追加後（1f653b6） | 第6段階追加後 | GitHubコード検索の改良後 | 第7段階（医学・生物を外しHN/SWH/Libraries.io追加）後 | 非チャット除外後 | 第8段階（Internet Archive追加）後 | 第9段階（Qiita追加）後 | v0.8.1（記述の整備）後 | v0.8.2（台帳の競合・subgoal契約）後 | v0.8.3（レート予算・429再試行）後 | v0.9.5（提供元ゲート・モデル数上限）後 |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| ツール数 | 11 | 11 | 11 | 11 | 11 | 11 | 11 | 11 | 11 | 11 | 11 | 11 | 11 | 11 |
-| ツール一覧JSON文字数（ensure_ascii=false・compact） | 13,116 | 13,220 | 13,278 | 13,513 | 14,092 | 14,230 | 14,316 | 14,399 | 14,654 | 14,882 | 15,870 | 15,972 | 15,972 | 17,064 |
-| stdioプロセス往復・終了（7回中央値） | 0.2216秒 | 0.2267秒 | 0.2181秒 | 0.1652秒 | 0.1664秒 | 0.1611秒 | 0.2305秒 | 0.0281秒 | 0.2444秒 | 0.2605秒 | 0.2431秒 | 0.2431秒 | 0.2431秒 | 0.2282秒 |
-
-文字数の列は同じ方法で測り直した値です（`8f0df1e` で 13,278 を再現して方法を確認）。
-往復時間は実行環境の負荷で変わり、同じコミットでも 0.22 秒 → 0.17 秒の差が出ます。
-第6段階で **+579 文字（+4.3%）** 増えました。追加ソース名は `sources` の説明に載るため、
-ソースを増やすほどメイン LLM の入力は重くなります（既定6ソースは変えていません）。
-推論プロバイダの追加（Vercel AI Gateway / Ollama Cloud）はツール定義を変えないため、
-文字数は 14,092 のままでした。GitHub コード検索の改良で `github_kind` の説明が伸び、
-**+138 文字（+1.0%）** の 14,230 になりました。
-第7段階では生命・医学系 9 ソースを外し HN / Software Heritage / Libraries.io を足したため、
-説明は入れ替わりで **+86 文字（+0.6%）** の 14,316 になりました（ツール数は 11 のまま）。
-非チャットモデルの除外では `freeagent_models` の説明が伸びて **+83 文字（+0.6%）** の 14,399 に
-なりました。第8段階では `sources` の説明に `ia`（Internet Archive）を足したため
-**+255 文字（+1.8%）** の 14,654 になりました（ツール数は 11 のまま）。**文字数の列は決定的**なので
-列どうしを比較できますが、往復時間は実行環境の負荷で
-大きく変わるため、今回の 0.0281 秒は実行環境が空いていた値で、上の列とは直接比較できません。
-第8段階の 0.2444 秒は第7段階（0.2305 秒）と同じ計測方法で測った値です。
-第9段階では `sources` の説明に `qiita`（Qiita の日本語技術記事）を足したため
-**+228 文字（+1.6%）** の 14,882 になりました（ツール数は 11 のまま）。第9段階の 0.2605 秒も
-第8段階（0.2444 秒）と同じ計測方法で測った値です（HEAD の 14,654 文字は同じ方法で再現して確認）。
-
-v0.8.1 では**説明の整備**（規約 5 の 3 マーカーを全ツールに揃え、重複を削除）と
-`lang` / `provider` / `sources` の説明の事実追及だけを行った。ツールは 11 のまま。
-文字数は **+988 文字（+6.6%）** の 15,870 になった（内訳: 3 マーカーの統一・`provider` 一覧の
-生成化・`lang` と `sources` の説明の精緻化）。**往復時間は 0.2431 秒**で第9段階（0.2605 秒）と同程度。
-
-v0.8.2 は**台帳の複数プロセス競合の修正**と**`subgoal` の契約の修正**だけを行った。
-ツールは 11 のまま。文字数は **+102 文字（+0.6%）** の 15,972（`subgoal` の説明が
-「plan 項目の id」と「位置」の両方を明記するぶんだけ）。往復時間は 0.2431 秒（変わっていない）。
-
-v0.8.3 は**レート予算・429 の再試行・inflight 待ちの上限**の修正。
-**ツール定義は変わらない**（文字数 15,972 のまま・往復時間も 0.2431 秒のまま）。
-
-v0.9.5 は**提供元別の同時実行ゲート**と**モデル数の上限の引き上げ**（SPEC §5.1）。
-ツールは 11 のまま。文字数は **+873 文字（+5.4%）** の 17,064（`models` の `["all"]`、`size` の上限、
-枠待ちの説明を `description` に足したぶん。**ツールを増やさずに能力を足す**方針なので、増分は説明に寄る）。
-往復時間は 0.2282 秒。**8 モデルの panel で 429 が 0〜1 件**（枠 6）・回答 6〜7/8・壁 6.0〜6.3 秒。
-
-#### 新しい版の内訳（v0.11.0〜v0.14.2・新しい順）
-
-上の表の列は v0.9.5 までです（v0.11.0 以降の文字数: v0.12.0 = 17,198 / v0.13.0 = 17,495 /
-v0.14.0 = 17,495 / v0.14.1 = 17,555 / v0.14.2 = 17,666 / v0.22.0 = 17,771 / v0.26.0 = 17,986 /
-**v0.29.0 = 18,199 / v0.31.0 = 18,349 / v0.31.1 = 18,646 / v0.32.0 = 20,350 / v0.33.0 = 20,520 /
-v0.34.0 = 20,700 / v0.35.0 = 20,785**。v0.36.0 は**ツール定義に触れていない**（20,785 のまま）。
-v0.36.1 は `sources` の説明に mdn / devdocs を追記して **21,211 文字（+426）**。
-v0.37.0 は `freeagent_diagnose`（13 本目）を足して **22,317 文字（+1,106）**（スキルは Resource なので加算なし）。
-v0.38.0 は診断に `run`（呼び出し単位）を足して **22,463 文字（+146）**。v0.38.1 は記録のみ（ツール定義は不変）。
-v0.39.0 は第12段階の 3 ソース（nvd / terraform / zbmath）を `sources` の説明に足して **23,110 文字（+647・+2.9%）**（ツール数は 13 のまま）。
-v0.40.1 は `freeagent_lookup` の本文列挙に 7 ソース（openreview / cinii / terraform / nvd / zbmath / mdn / devdocs）を足して **23,227 文字（+117・+0.5%）**（ツール数は 13 のまま）。
-v0.40.3 は監査修正（devdocs の `doc` 配線・ハンドラ引数の schema 追加）で **24,106 文字（+879）**（ツール数は 13 のまま）。
-v0.41.0 は改良（遅延カタログ先頭の凝縮・`FREEAGENT_RANK_KIND_BIAS`（既定 off）・空応答再試行の精緻化・記録のローテーション）で **24,520 文字（+414）**（ツール数は 13 のまま）。
-v0.42.0 は表示（`_render_*` 本体）を `rendering.py` へ切り出した（**ツール定義に触れない**ので 24,520 文字のまま。切り出し前後で `render` の出力 39 サンプルがバイト一致）。
-v0.42.1 は診断の測定精度（traces に `finish_reason` / `max_tokens` / `retries` を記録し、`freeagent_diagnose` が**本番（ツール経由）とベンチ直呼びを分けて**集計・`FREEAGENT_DIAG_PROD_MIN`（既定 10 件）以上で次の一手を本番だけから決める）。ツール定義は不変なので **24,520 文字のまま**。
-v0.42.2 は数え方の修正（issue #4 / #6 / #7 / #9）: 合意度を**短答は完全一致**で数え（`agreement_source` / `agreement_votes`）、`participants`（要求数・実数・落ちた理由）と `substitutions`（別モデルが答えた件数）を全マルチモデルツールに足し、`map` が `wall_s` / `sequential_estimate_s` / `speedup` を返すようにした。ツール定義は不変で **24,520 文字のまま**。
-v0.42.3 は `diagnose` が **`budget.models`（`max_tokens` を 1.2 倍超で返したモデル）**を検出し、確信度を**自己申告**として扱って「確信度 90 以上 + 合意度 0.5 未満」の矛盾だけを警告する（`confidence_source` / `confidence_warning`）。ツール定義は不変で **24,520 文字のまま**。
-v0.42.4 は予算超過を**統計と選抜**に繋いだ: `model_stats` の kind 行に `over_budget` を記録し、`FREEAGENT_RANK_BUDGET=1` で降格（既定 off は従来と同一の並び）。`diagnose` の空応答の助言が超過モデルを名指しする。ツール定義は不変で **24,520 文字のまま**。
-v0.42.5 は `FREEAGENT_RANK_BUDGET` の判断（実測 traces 2,288 行で超過 **0 件**）と、「モデルが max_tokens を守らない」という前提の**訂正**（実際はサーバー自身の空応答リトライが予算を 64 → 512 に上げていた）。`diagnose` の注記に「実効予算で比較した・0 件」を出す。ツール定義は不変で **24,520 文字のまま**。
-v0.42.6 は確信度の較正: `consult(debate_depth=deep)` で**討論により立場を変えた**割合を確信度の帯（90-100 / 70-89 / 50-69 / 0-49）ごとに `confidence_calibration.json` へ貯め、`confidence_calibration` として返す（真の正誤ではないので**代理ラベル**と明記）。ツール定義は不変で **24,520 文字のまま**。
-v0.42.7 は `server.py` の分割の続き: 決定論ツールの `admit`（約 400 行）を `admission.py` へ、`diagnose`（約 380 行）を `diagnostics.py` へ切り出した（`server.py` は **9,569 行**）。`TOOLS` / `HANDLERS` と、テストが直接代入する `_ADMIT_MAX_BYTES` は server.py に残す。ツール定義は不変で **24,520 文字のまま**。
-v0.42.8 は知識バックエンドを `knowledge.py` へ切り出した（§5 の **1,311 行 / 72 名前**・`server.py` は **8,265 行**）。§5.99 のソース登録（`sources` の読み込みと `SOURCES` の拡張）はserver.py に残し、移動先からは `S.` 経由で呼ぶ。ツール定義は不変で **24,520 文字のまま**。
-v0.42.9 は §3.2/§3.3（モデル一覧の取得・プロセス間キャッシュ・チャット向け選別・既定モデルの解決）**454 行 / 32 名前**を `catalog.py` へ切り出した（`server.py` は **7,821 行**）。テストが直接代入する `_CATALOG_DISK_MTIME` は server.py に残す。ツール定義は不変で **24,520 文字のまま**。
-v0.43.0 は永続ストアを 3 モジュールに切り出した: §2.2 品質統計と順位付け（454 行）→ `stats.py`、§3.6/§3.7 選抜ストラテジとタスク分類（304 行）→ `routing.py`、§2.6/§2.7 思考台帳（458 行）→ `thoughts.py`。合計 **1,216 行**を移し、`server.py` は **6,641 行**。テストが直接代入する `_STATS` / `_STATS_LOADED` / `_STATS_MTIME` / `RANK_BUDGET` / `_THOUGHTS_LOADED` は server.py に残す。ツール定義は不変で **24,520 文字のまま**。
-v0.43.1 は永続ストアの残りを切り出した: §2.1 クールダウンと §2.5 プロバイダ認証の記憶（281 行）→ `stores.py`、§2.3.1 呼び出し ID・トレースと §2.4 相談セッション（258 行）→ `sessions.py`。`server.py` は **6,128 行**（`_COOLDOWN_LOADED` / `_COOLDOWN_MTIME` / `_AUTH_LOADED` / `_SESSIONS_LOADED` は server.py に残す）。ツール定義は不変で **24,520 文字のまま**。
-v0.44.0 はサブ LLM 呼び出しの層を切り出した: §3.4 提供元ゲートと §3.5 クォータ窓（565 行）→ `quota.py`、§4 の呼び出し本体（秘密の伏せ字・キャッシュ・進捗・合流・予算・741 行）→ `caller.py`、§4.0/§4.1 キャンセルと公平スケジューラ（322 行）→ `parallel.py`。`server.py` は **4,549 行**。`call_model` はテストが直接代入で差し替えるため server.py に残す。ツール定義は不変で **24,520 文字のまま**。
-v0.45.0 はツール実装の本体を切り出した: §6.11 回答の組み立て（grounded / map / consult / agent / delegate・776 行）→ `answers.py`、§6.9/§6.10 `freeagent_think` の実装（計画・改訂・分岐・仮説・検証・781 行）→ `think_tools.py`。`server.py` は **3,006 行**。ツール定義は不変で **24,520 文字のまま**。
-v0.46.0 は §6 の前半（プロンプト・応答の解析・`models`/`ask`/`fanout`/`panel`・MoA の統合・779 行）→ `tools_core.py`、§3 プロバイダの仕様と参照の正規化（190 行）→ `provider_specs.py`。`server.py` は **2,051 行**（v0.40.0 時点の約 12,400 行から 83% 減）。ツール定義は不変で **24,520 文字のまま**。
-v0.48.0（Linux / macOS の常駐配線）と v0.49.0〜v0.49.2（Windows 常駐の硬化・Linux ユニットの修正・
-その文書）は**ツール定義に触れていない**（24,520 文字のまま）。v0.50.0 は `freeagent_models` に
-`include_gone` と鮮度（`gone` / `gone_models` / 各行の `freshness`）の説明を足して **24,841 文字（+321）**。
-v0.54.0〜v0.54.2 は `freeagent_lookup` / `freeagent_grounded` の `sources` 説明に決定論自動選定（`["auto"]` / `FREEAGENT_SOURCE_ROUTING=auto`）を足して **25,039 文字（+198）**。
-v0.47.0 は issue #5 の案3 と #8 の案2 を実装: **多数派シェア** `consensus_share`（最大クラスタ / 参加者数。短答は完全一致、長文は類似度 0.55 以上の単連結クラスタ）を `panel` / `consult` / `grounded` が返し、「確信度の代理」として割れを見られるようにした。`freeagent_models(probe=true)` は各モデルの `budget {asked, effective, completion, chars, respected}` と `probe_budget`（**実効の予算**で比較・逸脱は名指し）を返す。機械分割で混入した `"S.confidence_warning"` のような壊れたキー 4 件も修復し、再発防止のテスト（`test_split_hygiene.py`）を足した。ツール定義は不変で **24,520 文字のまま**。
-以下は新しい順の内訳です。
-
-**v0.39.0（第12段階：NVD / Terraform Registry / zbMATH を追加）**: 25 の候補 API とホスト 20 件の
-robots.txt を実測し、**採用 2・条件付き 1・却下 22** でした（詳細と実測値は SPEC §6.42）。
-`nvd` は osv が受けない**キーワード検索**（説明文・CVSS 付き）、`terraform` は IaC モジュール、
-`zbmath` は MSC 分類つきの数学書誌（規約同意が前提・抄録なし）。3 本とも**既定 off の明示指定**で、
-`DEFAULT_SOURCES` は 6 のままです。
-
-**v0.38.1（NDL の API 調査を記録）**: 国立国会図書館デジタルコレクションに**専用の検索 API は無く**、
-メタデータは NDLサーチ API（OpenSearch / SRU / OAI-PMH、`dpid=ndl-dl`）経由であることを実測で確認し、
-**登録しない判断**（関連性が崩れる・コールド 7.5〜20.5 秒・本文なし）を SPEC §6.40 に残しました。
-コードは変わっていません。
-
-**v0.38.0（呼び出し単位の内訳と、リソース URI の補完）**: `traces` に `run` / `tool` を足し、
-`freeagent_diagnose` が **1 回の呼び出しの中の内訳**（panel の 3 体中 2 体が落ちた等）を出せるようにしました
-（`run` で絞れます。run を持たない旧行は `unattributed_calls` に数えます）。併せて MCP の
-`completions` capability を宣言し、`completion/complete` で**リソース URI の補完**を返します
-（仕様上、補完できるのは `ref/prompt` と `ref/resource` だけで、ツール引数の補完は規格にありません）。
-回帰は `tests/test_run_completion_v0380.py`（17 件）。SPEC §6.39。
-
-**v0.37.0（記録からの診断と、スキルの段階開示）**: 外部 OSS から 2 つを写しました。
-①`freeagent_diagnose`（13 本目・**モデル呼び出し 0 回・ネットワーク 0 回**）: `traces`（1 行 1 呼び出し）を
-窓で集計し、成功率・失敗理由の内訳・上位のエラー文・遅延の分位・モデル別の遅さ・直近の失敗・
-次の一手（`advice`）を返します。`kind` / `model` で絞れます。
-②`resource://freeagent/skills`（目録）と `skills/plan` / `skills/review` / `skills/debug` /
-`skills/grounded` を追加。ツール定義を増やさず、長い手順を必要なときだけ読む形にしました。
-出典は `obra/superpowers` の事後診断と `anthropics/skills` の段階開示（**手順だけ**を写し、
-実装は持ち込んでいません）。回帰は `tests/test_diagnose_v0370.py`（20 件）。SPEC §6.38。
-
-**v0.36.1（監査で見つかった 3 件の追従）**: ①README 冒頭と接続確認の例のツール数が **11 のまま**
-（実装は 12）だったのを修正 ②`freeagent_lookup` / `freeagent_grounded` の `sources` 説明に
-**mdn / devdocs**（v0.30.0 で追加）が抜けていたのを追記し、devdocs が**索引だけで本文を返さない**
-ことを明記 ③テストが import 時に作る `FREEAGENT_STATE_DIR` を `atexit` で消すようにした
-（実測: 全実行 1 回で **7 個**の空ディレクトリが `%TEMP%` に残り、累積 537 個 / 22.4MB）。
-後片付けの後に遅れて走る書き手が**消したディレクトリを作り直す**分（別モジュールで 1 個）も、
-終了時にもう一度消す。修正後は**全実行で増加 0**。
-回帰は `tests/test_audit_v0361.py`（7 件）。SPEC §6.37。
-
-**v0.36.0（読みやすさと文書の追補）**: `freeagent_admit(action="list_recent")` の本文を専用にし、
-日時・source・裁定・強度・`card` を 1 行ずつ出すようにした。README に**2 段査読**と
-**受付と報告**の使い方（例つき）を追加、AGENTS に規約 87〜89（受付はモデルに聞かない／査読は
-適合→品質／上流へ送る前に伏せる）を追記。SPEC §6.36。
-
-**v0.35.0（上流へ送る前の伏せ字）**: 送信の唯一の関門 `_call_once` で、既知の形の秘密
-（`sk-` / `ghp_` / `AKIA` / `Bearer` / JWT / 秘密鍵ブロック）を**自動で伏せる**。件数は各ツールの
-`redactions` に載り、`consult` は本文に 1 行出す。**誤爆しないこと**（コミット SHA・モデル ID は
-素通り）も回帰で固定。`FREEAGENT_REDACT_SECRETS=0` で無効。**+85 文字**の 20,785。SPEC §6.35。
-
-**v0.34.0（委譲の報告を強制）**: `freeagent_delegate` が依頼文の先頭に**完了報告の条件**（検証コマンドと
-出力の明記・未検証の明記・失敗を完了と書かない）を自動で前置きする（`verify_required` 既定 true、
-`false` で素の依頼）。実際に渡した文は `task_effective` で返し、返ってきた証拠は
-`freeagent_admit(action="report")` に渡せば決定論で受理/差し戻しになる。**+180 文字**の 20,700。
-詳細は SPEC §6.34。
-
-**v0.33.0（査読の 2 段）**: `consult(mode="review", draft=…, basis=…)` が **仕様適合 → 品質** の 2 段に
-なる。1 段目は compliant / partial / noncompliant だけを判定（品質は書かせない）、2 段目が従来の 5 軸＋
-重要度。`findings_summary.blocking` は**どちらかの blocking**（noncompliant・判定なしは差し戻し）。
-`basis` を渡さなければ従来どおり 1 段。**+170 文字**の 20,520。詳細は SPEC §6.33。
-
-**v0.32.0（受付と報告＝12 本目）**: `freeagent_admit` を追加。**誰が・どの強度で頼めるか**を
-決定論で裁定し（モデル呼び出し 0 回）、認可（Mandate: ポリシー版・強度・一致ルール・`card`・
-既定値の記録）を返す。既定は `observe`（受け入れるはずだった判断を `would_accept` として記録だけ）。
-同じ `(source, thread, trigger_id)` は replay して二重起票しない。`action=report` は `ready` に
-証拠（`evidence.commands`）を、`blocked`/`failed`/`dropped` に理由を要求する。**作業の状態は持たない**
-（KANBAN が持ち主）。**+1,704 文字**の 20,350（ツール 12 本）。詳細は SPEC §6.32。
-
-**v0.31.2（査読の穴を塞ぐ）**: 実モデルで通して見つかった 3 点を直した。**重要度を名乗らない回答も
-`unknown` として blocking に数える**（v0.31.1 は「名乗らない方が罰せられない」状態だった）、
-**切り詰め（`truncated`）を返して本文に警告を出し、査読の既定 `max_tokens` を 600 → 800**、
-`coverage.note` に「resolved は表層一致」を明記。ツール定義に触れていないので
-**文字数は 18,646 のまま**（実測）。SPEC §6.30。
-
-**v0.31.1（査読の型と質問の予算）**: `freeagent_consult(mode="review", draft=…)` に 5 軸
-（correctness / readability / architecture / security / performance）の査読を入れ、重要度
-（critical / required / optional / nit）を `findings_summary` で返す。**語彙外の重要度は unknown として
-blocking に数える**（黙って通さない）。質問は最大 5 件・「既定: …」を分離して返し、超過分は
-`deferred_questions`、解消/未回答は `coverage` で分かる。ツール数は 11 のまま、**+297 文字**の 18,646。
-詳細と回帰は SPEC §6.29。
-
-**v0.31.0（作業規律の注入）**: 外の OSS（`obra/superpowers`・MIT）の中核手順（計画の粒度 →
-1 項目ごとの検証 → 完了前の実行証明 → 出典は `web_search` 単独にしない）を、**ツールを増やさずに**
-判断規則と 2 つの `description` へ写したため **+150 文字** の 18,349 になりました
-（ツール数は 11 のまま・既定動作は不変）。内訳は `freeagent_think` の `plan`（粒度の規定）と
-`freeagent_delegate`（委譲時の検証条件）。詳細と基準値は SPEC §6.28。
-
-**v0.29.0（OpenReview 追加）**: `sources` の説明（`lookup` と `grounded` の 2 か所）に
-`openreview` の使う条件（英語の語・日本語は 0 件・`venue` に撤回が出る）を足したため
-**+213 文字（+1.2%）** の 18,199 になりました（ツール数は 11 のまま。既定 6 ソースは不変）。
-文字数の列の値はすべて同じ式で測り直した値です。
-
-**計測方法（表と内訳の数字はこの 1 つの式で再現できます）**:
-
-```python
-len(json.dumps({"tools": TOOLS}, ensure_ascii=False, separators=(",", ":")))
-```
-
-`tools/list` の `result` の**封筒 `{"tools":…}` 込み**です（`TOOLS` だけを測ると **10 文字少なく**
-出ます。v0.18.4 の実測: 封筒込み 17,666 / `TOOLS` のみ 17,656）。この方法で測ると
-**v0.14.2 から v0.18.4 まで 17,666 のまま**です（この間の変更は `description` に触れていません）。
-v0.22.0 は `freeagent_lookup` の説明に Resources への案内を 1 文足しただけなので
-**+105 文字の 17,771**（ツール数は 11 のまま。増えた知識は `resource://freeagent/*` 側に置いた）。
-v0.23.1〜v0.25.0 はツール定義に触れていない（17,771 のまま）。v0.26.0 は `freeagent_grounded` に
-`search_query`（検索語。省略時は question）を足したので **+215 文字の 17,986**。
-
-v0.14.2 は**上限での切り捨ての残りを塞いだ**回。`map` の `items` は `items[:64]` と**黙って捨てて**
-いました（v0.14.1 で `fanout` の `prompts` を直したのと同じ穴）。実行しなかった件数を
-**`items_dropped`** で返し、本文に警告行を出し、schema に `maxItems` を宣言します
-（上限は `FREEAGENT_MAX_MAP_ITEMS`・1〜256）。あわせて警告行の生成を `_dropped_lines` に共通化。
-`think` の `plan` は**切り捨てずエラー**のまま（多すぎる入力をそのまま受け取らない契約）で、
-schema に `maxItems: 12` を宣言して事前に分かるようにしました。
-
-v0.14.1 は**README の総点検と、その過程で見つけた 1 件の挙動修正**。`fanout` の `prompts` 上限
-（16 件）は以前**黙って切り捨てて**いました（`prompts[:16]`）。切り捨てをやめずに、**実行しなかった件数を
-`prompts_dropped` で返す**ようにして、本文にも警告を出します（規約 8・56 と同じ理由。schema にも
-`maxItems` を宣言）。上限は `FREEAGENT_MAX_PROMPTS_PER_CALL`（1〜64）で変更できます。
-README 側は、プロバイダ数 12 → 18 の反映漏れ、追加 6 社の**キー名と確認変数の記載漏れ**、
-`think` の引数名の誤記（`prompt` → `thought`）、開発者向け計測記録の並びの整理、
-ライセンス欄の検索ソース一覧の漏れ（Qiita）を直しました。
-
-v0.14.0 は**評価基盤の作り直し**（SPEC §5.4）。測定器が天井（全戦略 100%）に当たって「改善した」と
-言えない状態だったので、測り方そのものを直しました。**言及と回答の区別**（旧採点は本文の全数値を
-走査するので、誤答でも正解値を言及すれば合格していた。9 例のプローブで **4 件誤判定**）→
-`freeagent_bind.grading` で**最終回答を抽出してから厳密比較**。**切り詰めの救済**（`no_answer` を
-誤答と別に数え、1 回だけ再質問。実測: 切り詰め 3/24 のうち 2 件は推論が正しかった）。**自前生成の
-難問**（6 系統・正解を計算・別経路で検算済み）と**帯の事前登録**。**連続指標**（クラスタ熵・一致率・
-Brier/ECE）と**対応のある差の 95% 信頼区間**。既存の `refine` などは挙動を変えていません。
-
-v0.13.0 は **MoA の集約層**（`freeagent_panel` の `refine`・SPEC §5.3）。参加者の回答を別モデルが
-1 つに統合し、`refined`（`conclusion` / `confidence` / `text` / 統合役の選び方）を返します。
-実測（6 体・3 ケース）: 呼び出し 7（参加 6 + 統合 1）・16〜21 秒・正答 3/3（単体・panel と同点＝天井）。
-測定器に `refine` 戦略を追加し、**出荷した実装をそのまま**測れるようにしました。
-文字数は 17,198 → 17,495（`refine` / `refine_model` の説明）。
-
-v0.12.0 は**外部プロバイダの追加**（SPEC §4.1）。GitHub の `freellmapi`（MIT）の provider 目録を
-候補にして、**無認証 `GET /models` で生存を実測**し、無料枠が文書化されている 6 社だけを採用しました:
-Cerebras / SambaNova / Novita / SiliconFlow / LongCat（いずれもクレジット枠＋確認変数）と
-opencode Zen（`-free` 接尾辞の 8 モデルを許可リスト化）。**非公式リレー（xkiro / navy / llm7 /
-routeway / requesty など）は利用条件が確認できないため不採用**です。既存の設定は変わりません
-（6 社とも確認変数が揃うまで通信しません）。プロバイダ数は 12 → 18。
-ツール定義は 11 のまま・文字数は 17,064 → **17,198**（+134。`freeagent_models` の provider 列挙が
-`PROVIDER_ORDER` からの生成なので、追加すると自動で伸びます）。
-
-v0.11.0 は**オーケストレーションの改善**（SPEC §5.2）: 選抜を Beta 事後（kind を n で重み付け・
-決定的）に、**クォータ窓**（宣言した上限を UTC 日境界で守る）を追加、**429 のクールダウンを
-はしご**（60→180→600 秒）に、**正答率の測定器** `scripts/measure_quality.py` を追加。
-**ツール定義は変えていない**（11 のまま・文字数 17,064 のまま・往復 0.2282 秒）。
-`structuredContent` には `quota` が増える（宣言が無ければ `null`）。
-
-#### v0.9.0〜v0.9.2 の内訳（v0.9.5 より前の版・古い順）
-
-v0.9.0 は**モデル一覧の取得の高速化**（並列・締め切り・プロセス間キャッシュ・SPEC §4.4）。
-ツール定義は変わらない（文字数 15,972 のまま）ので上表の列は増やしていない。実測（2026-10-21・この環境）:
-
-| 計測 | 変更前 | 変更後 |
-|---|---:|---:|
-| `all_models()`（冷・直列 → 並列） | 0.842〜1.135 秒 | **0.693 秒** |
-| 別プロセスから `all_models()`（ディスクが温かい） | 0.7965 秒 | **0.0050 秒** |
-| 新しいプロセスで最初の選抜まで（1 回目 / 2 回目 / 3 回目） | 0.311 / 0.504 / 0.746 秒 | 0.297 / **0.0025** / **0.0024** 秒 |
-
-v0.9.1 は**wikidata の接続の再利用（keep-alive）**（SPEC §6.1.1）。`kb_wikidata` は api.php を
-最大 3 回直列に呼ぶため、呼び出しごとに TCP + TLS を張り直していた。**専用の道 `kb_json_keepalive`
-（§5.2.1）**を新設し、1 本の接続で 3 回を通す（共用経路 `kb_http` には混ぜない＝リダイレクト追従・
-プロキシ env・読み取り途中の打ち切りと相互作用させない）。ツール定義は変わらない（文字数 15,972 の
-まま）。実測（2026-10-21・この環境）:
-
-| 計測 | 変更前 | 変更後 |
-|---|---:|---:|
-| `kb_wikidata`（`Transformer`・ja・3 件） | 2.365 秒 | **1.912 秒**（**−0.453 秒・19%**） |
-| 新規接続の本数（3 呼び出し） | 3 | **1** |
-
-`FREEAGENT_KB_KEEPALIVE=0` または `FREEAGENT_KB_POOL_MAX=0` で無効化（共用経路へ委譲）。
-在庫は origin ごとに `FREEAGENT_KB_POOL_MAX` 本（既定 2）・空きは `FREEAGENT_KB_POOL_IDLE` 秒（既定 120）で
-捨てる。プロキシ環境では常に無効。回帰は `tests/test_kb_wikidata.py`（17 件・ネットワーク不要）。
-
-v0.9.2 は**テストコードの品質のみ**（`tests/test_resident_installer.py` の `ResourceWarning` を解消。
-`open(...).read()` を `with open(...) as fh:` に直した）。**サーバーの挙動は v0.9.1 と同じ**で、
-ツール定義も変わらない（文字数 15,972 のまま）。
-
-
-検索APIの追加は推論モデルの能力を増やしません。ツールスキーマの増加もメインLLMの入力負担になります。
-
-HTTP トランスポート（v0.6.0）は**ツール定義を変えない**ため、ツール一覧JSONは 14,882 文字のまま、
-stdio の起動も変わっていません（同じ環境で HEAD 103.3ms → 100.7ms、各 7 回中央値。差はノイズ）。
-HTTP の待受までは 463ms（4 回のうち初回を除く中央値）でした。
-
-</details>
+| モデルの数だけ正しくなる | 同じ誤りに賛成することがあります。多数決・合意度は正しさの保証ではありません |
+| 無制限に無料で使える | 提供元の無料枠・レート制限・契約条件が適用されます。無料枠の確認フラグが無い提供元は使えません |
+| 速くなる | 複数モデルへの相談は待ち時間が増えます。簡単な質問では使わない方が速いことがあります |
+| 論文の全文を読める | 取得するのは説明・抄録・目録までです |
+| 検索結果が常に正しい | 関連性・最新性・出典の信頼性は別途確認が必要です |
+| すべてのモデルが回答する | 廃止・クールダウン・レート制限で脱落します。`answered` と `failed` を確認してください |
+| AI が自動で必ず使う | ツール選択はメイン LLM の判断です。確実に使いたい場面ではツール名を指定してください |
 
 ## 🔑 API キーの設定
 
 **キーは「推論（サブ LLM）用」と「知識検索用」の 2 系統に分かれます。** 使う提供元だけ設定してください。
 キーがあること、モデル一覧が見えること、実際に推論できることは別です。
 
-### 📝 どこに書くか（Hermes Agent の `.env`）
+### 📝 どこに書くか
 
-**キーは Hermes Agent の `.env` に書きます。** Windows では `%LOCALAPPDATA%\hermes\.env`、Linux / macOS では `~/.hermes/.env` に
-1 行 1 つ `KEY=VALUE` の書式です。
+- **常駐 HTTP（推奨）**：`%LOCALAPPDATA%\hermes\.env`（Windows）または `~/.hermes/.env`（Linux / macOS）に 1 行 1 つ `KEY=VALUE` で書きます。常駐ランチャが起動時に読みます。常駐サーバー固有の設定だけを `%LOCALAPPDATA%\hermes\freeagent-service\freeagent.env` に分けても構いません。
+- **stdio**：Hermes の MCP 設定の `env` に渡します（`hermes config set mcp_servers.freeagent-bind.env.<変数名> <値>`）。stdio のサーバーは `.env` を自動で読みません。
 
-| 使い方 | キーの置き場所 |
-|---|---|
-| **常駐 HTTP**（`install_resident.py` / `install_resident_windows.py` で配線した場合・推奨） | 上記の `.env`。launcher（`run_server.pyw` / `run_server.py`）が起動時に読みます。常駐サーバー固有の確認フラグだけを `<hermes-home>/freeagent-service/freeagent.env` に分けても構いません（同じ書式） |
-| **stdio**（既定） | Hermes の MCP `env`（`hermes config set mcp_servers.freeagent-bind.env.<変数名> …`）。**この場合はサーバーが `.env` を自動で読みません** |
+反映には**サーバーの再起動**が必要です。値を変更したら Hermes / 常駐サーバーを再起動してください。
+`KEY=1  # 説明` のように行末コメントを書くと値に混ざります。説明は別の行に書いてください。
 
-- 反映には**常駐サーバーの再起動**が要ります（見張りタスクは生存確認だけで、動いている
-  プロセスの環境は読み直しません）。
-- **値の後ろにインラインコメントを書かないでください**（`KEY=1  # 説明` は値に混ざり、確認フラグが
-  効きません）。説明は行を分けて書きます。
-- 手順の詳細は [📤 キーの渡し方](#-キーの渡し方) にあります。
+### 推論（サブ LLM）のキー
 
-#### キー名の一覧（推論＝サブ LLM）
+| プロバイダ | キー（環境変数） | 追加で必要な確認フラグ | メモ |
+|---|---|---|---|
+| **Nous**（キー不要） | — | — | `hermes proxy start` のローカルプロキシ（既定 `http://127.0.0.1:8645/v1`）。`FREEAGENT_BASE_URL` / `FREEAGENT_API_KEY` で差し替え可 |
+| **OpenRouter** | `OPENROUTER_API_KEY` | — | `:free` モデルでもキーは必須 |
+| **NVIDIA NIM** | `NVIDIA_API_KEY` | — | 無料クレジット枠。一覧に廃止が混在するので `probe=true` を推奨 |
+| **Hugging Face** | `HF_TOKEN`（別名 `HUGGINGFACE_API_KEY`） | `FREEAGENT_HF_CREDITS=1` | **既定では在庫に出しません**。有効にすると返るようになります |
+| **Groq** | `GROQ_API_KEY` | `FREEAGENT_GROQ_FREE_TIER=1` | 許可モデルのみ |
+| **Cloudflare Workers AI** | `CLOUDFLARE_API_TOKEN` ＋ `CLOUDFLARE_ACCOUNT_ID` | `FREEAGENT_CLOUDFLARE_FREE_PLAN=1` | Workers Free plan の確認 |
+| **Gemini API** | `GEMINI_API_KEY` | `FREEAGENT_GEMINI_FREE_TIER=1` と `FREEAGENT_GEMINI_UNPAID_DATA_ACK=1` | 両方必要 |
+| **Vercel AI Gateway** | `AI_GATEWAY_API_KEY` | `FREEAGENT_VERCEL_FREE_TIER=1` | |
+| **Ollama Cloud** | `OLLAMA_API_KEY` | `FREEAGENT_OLLAMA_FREE_PLAN=1` | |
+| **Z.ai（GLM）** | `GLM_API_KEY` | `FREEAGENT_ZAI_FREE_TIER=1` | 一覧に出ない $0 Flash を補完 |
+| **Mistral** | `MISTRAL_API_KEY` | `FREEAGENT_MISTRAL_FREE_PLAN=1` | |
+| **ModelScope** | `MODELSCOPE_API_KEY` | `FREEAGENT_MODELSCOPE_FREE_PLAN=1` | |
+| **Cerebras** | `CEREBRAS_API_KEY` | `FREEAGENT_CEREBRAS_FREE_TRIAL=1` | |
+| **SambaNova** | `SAMBANOVA_API_KEY` | `FREEAGENT_SAMBANOVA_FREE_TIER=1` | |
+| **Novita** | `NOVITA_API_KEY` | `FREEAGENT_NOVITA_FREE_CREDITS=1` | |
+| **SiliconFlow** | `SILICONFLOW_API_KEY` | `FREEAGENT_SILICONFLOW_FREE_TIER=1` | |
+| **LongCat** | `LONGCAT_API_KEY` | `FREEAGENT_LONGCAT_FREE_PLAN=1` | |
+| **opencode Zen** | `OPENCODE_ZEN_API_KEY`（別名 `OPENCODE_GO_API_KEY`） | `FREEAGENT_OPENCODE_FREE_TIER=1` | `-free` のモデルのみ許可 |
 
-| 変数名 | 別名 | 提供元 |
+- 確認フラグは「無料枠・プランの条件を確認した」という申告です（未設定＝その提供元は無効）。
+- 接続先を差し替えたいときは `FREEAGENT_<提供元>_BASE_URL`（例 `FREEAGENT_ZAI_BASE_URL`）を使えます。
+
+### 知識検索のキー・設定
+
+| 変数名 | 対象 | メモ |
 |---|---|---|
-| `OPENROUTER_API_KEY` | — | OpenRouter |
-| `NVIDIA_API_KEY` | — | NVIDIA NIM |
-| `HF_TOKEN` | `HUGGINGFACE_API_KEY` / `HUGGINGFACEHUB_API_TOKEN` | Hugging Face |
-| `GEMINI_API_KEY` | `GOOGLE_API_KEY` | Gemini Developer API |
-| `GLM_API_KEY` | `ZAI_API_KEY` / `ZHIPUAI_API_KEY` | Z.ai（Zhipu GLM） |
-| `OLLAMA_API_KEY` | — | Ollama Cloud |
-| `GROQ_API_KEY` | — | Groq |
-| `CLOUDFLARE_API_TOKEN` ＋ `CLOUDFLARE_ACCOUNT_ID` | — | Cloudflare Workers AI（ID は 32 桁 hex） |
-| `AI_GATEWAY_API_KEY` | — | Vercel AI Gateway |
-| `MISTRAL_API_KEY` | — | Mistral La Plateforme |
-| `MODELSCOPE_API_KEY` | `MODELSCOPE_API_TOKEN` | ModelScope |
-| `CEREBRAS_API_KEY` | — | Cerebras Inference |
-| `SAMBANOVA_API_KEY` | — | SambaNova Cloud |
-| `NOVITA_API_KEY` | — | Novita AI |
-| `SILICONFLOW_API_KEY` | — | SiliconFlow |
-| `LONGCAT_API_KEY` | — | LongCat（Meituan） |
-| `OPENCODE_ZEN_API_KEY` | `OPENCODE_GO_API_KEY` | opencode Zen |
-
-```bash
-# Hermes Agent の .env に置く行（使う提供元の行だけ値と一緒に残し、他は消すかコメントアウト）
-OPENROUTER_API_KEY=
-NVIDIA_API_KEY=
-HF_TOKEN=
-GEMINI_API_KEY=
-GLM_API_KEY=
-OLLAMA_API_KEY=
-GROQ_API_KEY=
-CLOUDFLARE_API_TOKEN=
-CLOUDFLARE_ACCOUNT_ID=
-AI_GATEWAY_API_KEY=
-MISTRAL_API_KEY=
-MODELSCOPE_API_KEY=
-CEREBRAS_API_KEY=
-SAMBANOVA_API_KEY=
-NOVITA_API_KEY=
-SILICONFLOW_API_KEY=
-LONGCAT_API_KEY=
-OPENCODE_ZEN_API_KEY=
-```
-
-**キーだけでは有効にならない提供元があります**（契約プラン・データ条件の利用者申告）。
-プラン内容を確認してから、次の行を `=1` で有効にしてください
-（未設定＝無効。詳細は下の表と [環境変数](#-環境変数)）。
-
-```bash
-FREEAGENT_GROQ_FREE_TIER=
-FREEAGENT_CLOUDFLARE_FREE_PLAN=
-FREEAGENT_GEMINI_FREE_TIER=
-FREEAGENT_GEMINI_UNPAID_DATA_ACK=
-FREEAGENT_VERCEL_FREE_TIER=
-FREEAGENT_OLLAMA_FREE_PLAN=
-FREEAGENT_ZAI_FREE_TIER=
-FREEAGENT_MISTRAL_FREE_PLAN=
-FREEAGENT_MODELSCOPE_FREE_PLAN=
-FREEAGENT_CEREBRAS_FREE_TRIAL=
-FREEAGENT_SAMBANOVA_FREE_TIER=
-FREEAGENT_NOVITA_FREE_CREDITS=
-FREEAGENT_SILICONFLOW_FREE_TIER=
-FREEAGENT_LONGCAT_FREE_PLAN=
-FREEAGENT_OPENCODE_FREE_TIER=
-```
-
-#### キー名の一覧（知識検索）
-
-| 変数名 | 別名 | 対象 |
-|---|---|---|
-| `OPENALEX_API_KEY` | — | openalex |
-| `GITHUB_TOKEN` | `GH_TOKEN` | github（コード検索は必須） |
-| `FREEAGENT_MAILTO` | — | crossref / openalex / datacite（キーではなく連絡先） |
-| `FREEAGENT_CINII_APPID` | — | cinii（このソースを使うなら必須） |
-| `FREEAGENT_LIBRARIESIO_KEY` | — | librariesio（このソースを使うなら必須） |
-| `FREEAGENT_QIITA_TOKEN` | — | qiita（任意。60 → 1,000 回/時） |
-
-```bash
-OPENALEX_API_KEY=
-GITHUB_TOKEN=
-FREEAGENT_MAILTO=
-FREEAGENT_CINII_APPID=
-FREEAGENT_LIBRARIESIO_KEY=
-FREEAGENT_QIITA_TOKEN=
-```
-
-接続先を差し替えたいときだけ `FREEAGENT_<提供元>_BASE_URL`（例 `FREEAGENT_ZAI_BASE_URL`）も使えます。
-
-### 🖥 推論バックエンド（サブ LLM）の接続
-
-**全社の設定は不要です。** Nous のプロキシか、既に利用できる提供元を1つ選んで始めてください。
-
-別の AI に答えさせる機能（`ask` / `panel` / `consult` / `grounded` / `agent` / `map` / `fanout`、
-`think` の `verify` / `propose_alternatives`）で使います。**18 プロバイダのうち、使うものを 1 つ以上**用意します。
-
-| プロバイダ | 必要なもの | 入手先・注意点 |
-|---|---|---|
-| **Nous**（キー不要） | `hermes proxy start` で起動するローカルプロキシ | `hermes portal` でログイン。Portal の利用枠が必要。プロキシ停止中はこのプロバイダだけ使えません |
-| **OpenRouter** | `OPENROUTER_API_KEY` | [API Keys](https://openrouter.ai/settings/keys)。`:free` モデルでもキーは必須。レート制限・モデル単位の拒否があります |
-| **NVIDIA NIM** | `NVIDIA_API_KEY` | [NVIDIA Build](https://build.nvidia.com)。一覧に未有効・廃止モデルが混じるため生存確認を推奨 |
-| **Hugging Face** | `HF_TOKEN`（＋使うなら `FREEAGENT_HF_CREDITS=1`） | [Access Tokens](https://huggingface.co/settings/tokens)。**Make calls to Inference Providers** 権限が必要。2026-11-16 に中身が OpenRouter のルータへ置き換わり、**Free の在庫は 0 件・課金は HF アカウント**（PRO 月 $2 か前払いクレジット）。そのため既定では一覧に出ません（下の「Hugging Face が既定で出ない理由」） |
-
-<details>
-<summary>追加の14プロバイダ：無料プラン・無料枠の確認が必要な接続先</summary>
-
-API キーに加えて、契約プランやデータの扱いを確認したことを示す環境変数が必要です。
-
-| プロバイダ | 必要なもの | 入手先・注意点 |
-|---|---|---|
-| **Groq** | `GROQ_API_KEY` と `FREEAGENT_GROQ_FREE_TIER=1` | [API Keys](https://console.groq.com/keys)。Free tier契約を利用者が確認した場合だけ有効。Free対象モデルIDを限定し、Developer tierは従量課金なのでプラン変更時は確認変数を解除してください |
-| **Cloudflare Workers AI** | `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`FREEAGENT_CLOUDFLARE_FREE_PLAN=1` | [API Tokens](https://dash.cloudflare.com/profile/api-tokens)。Workers **Free** planの利用者向け。10,000 Neurons/日の共有枠を超えるとFreeでは停止しますが、Workers Paidでは超過分が課金されます。CloudflareはCustomer Contentをモデル学習・サービス改善に使わないとしています（別途ストレージ連携時は保存の可能性あり）。Paid planなら確認変数を設定しないでください |
-| **Gemini Developer API** | `GEMINI_API_KEY`（別名 `GOOGLE_API_KEY`）と2つの確認変数 | [Google AI Studio API key](https://aistudio.google.com/apikey)。Free/unpaid tierの入力・出力は製品改善や人手レビューに使われる場合があります。**機密・個人情報は送らず**、Free tierとデータ用途を確認した場合だけ有効にしてください |
-| **Vercel AI Gateway** | `AI_GATEWAY_API_KEY` と `FREEAGENT_VERCEL_FREE_TIER=1` | [AI Gateway](https://vercel.com/ai-gateway)。Free tierは**月 $5 のクレジット**で、使えるのはFree Tier対象モデルだけです（実測15件を許可リスト化）。**クレジットを購入するとpaid tierに移り、月次の無料クレジットは消えます** |
-| **Z.ai（GLM）** | `GLM_API_KEY`（別名 `ZAI_API_KEY` / `ZHIPUAI_API_KEY`）と `FREEAGENT_ZAI_FREE_TIER=1` | [Z.ai](https://z.ai)。公式価格表で **$0** の `glm-4.7-flash` / `glm-4.5-flash` / `glm-4.6v-flash` だけを許可リストで許可します。**提供元の一覧 API はこの 3 件を返しません**（有料の旗艦 11 件だけ。実測）ので、Free の在庫は許可リストから補います（`synthesize_free_ids`）。有料モデルは残高が無いと 429 を返します（実測）。**Flash 系は思考モデル**なので `max_tokens` に余裕を持たせてください（実測: `glm-4.5-flash` は 256 で思考 202 トークンの後に本文。空応答はサーバーが上限を上げて 1 回だけ再試行します） |
-| **Mistral La Plateforme** | `MISTRAL_API_KEY` と `FREEAGENT_MISTRAL_FREE_PLAN=1` | [La Plateforme](https://console.mistral.ai)。無料の **Experiment plan**（月 約10億トークン・電話確認・RPM 低め）を使う場合の申告です。API は Free/paid を返さないため**クレジット枠**として扱い、対象は `probe` で確認します。**並列 fan-out には向かず、長文・少数リクエスト向き**です |
-| **ModelScope** | `MODELSCOPE_API_KEY`（別名 `MODELSCOPE_API_TOKEN`）と `FREEAGENT_MODELSCOPE_FREE_PLAN=1` | [ModelScope](https://modelscope.cn)。API-Inference の無料枠（公称 2,000 リクエスト/日・日次回復）の申告です。Qwen / DeepSeek / GLM / Step などが載ります（一覧は未認証でも読めます・実測 37 件）。キー発行に実名・SMS 確認が要る場合があります |
-| **Ollama Cloud** | `OLLAMA_API_KEY` と `FREEAGENT_OLLAMA_FREE_PLAN=1` | [API keys](https://ollama.com/settings/keys)。Free planはstarterモデル向けの月次クレジットで、**対象範囲は提供元が公表していません**（`probe`で実際に応答するモデルを確認）。同時1リクエスト。プロンプト/応答はログ・学習されないと提供元が明記しています |
-| **Cerebras** | `CEREBRAS_API_KEY` と `FREEAGENT_CEREBRAS_FREE_TRIAL=1` | [Cloud Console](https://cloud.cerebras.ai)。Free trial は **$5 クレジット（カード登録・30 日で失効）**＋無料枠のレート制限。一覧はキー必須（実測: 未認証 401）。クレジットが切れると従量課金になるので、無料で使う間だけ確認変数を設定してください |
-| **SambaNova Cloud** | `SAMBANOVA_API_KEY` と `FREEAGENT_SAMBANOVA_FREE_TIER=1` | [SambaNova Cloud](https://cloud.sambanova.ai)。**支払い方法を登録していないアカウントが Free tier**（公式レート制限表: 20 RPM / 20 RPD）。一覧は未認証でも読めます（実測 5 件）。カードを登録したら確認変数を外してください |
-| **Novita AI** | `NOVITA_API_KEY` と `FREEAGENT_NOVITA_FREE_CREDITS=1` | [Novita](https://novita.ai)。新規アカウントの無料クレジット（$0.5〜$1 程度・期間限定）。一覧は未認証でも読めます（実測 95 件）。**クレジットを使い切ると課金**なので、無料クレジットの間だけ有効にしてください |
-| **SiliconFlow** | `SILICONFLOW_API_KEY` と `FREEAGENT_SILICONFLOW_FREE_TIER=1` | [SiliconFlow](https://siliconflow.com)。無料モデル（レート制限固定）と有料モデルが同居し、一覧に pricing が無いため `probe` で対象を確認します。一覧はキー必須（実測: 未認証 401）。中国版は `FREEAGENT_SILICONFLOW_BASE_URL=https://api.siliconflow.cn/v1` |
-| **LongCat（Meituan）** | `LONGCAT_API_KEY` と `FREEAGENT_LONGCAT_FREE_PLAN=1` | [LongCat](https://longcat.chat)。公開ベータの無料枠（公称 **50 万トークン/日**）。一覧はキー必須（実測: 未認証 401）。無料枠は予告なく変わるため、対象は `probe` で確認してください |
-| **opencode Zen** | `OPENCODE_ZEN_API_KEY`（別名 `OPENCODE_GO_API_KEY`）と `FREEAGENT_OPENCODE_FREE_TIER=1` | [opencode](https://opencode.ai)。一覧に pricing が無いので **`-free` 接尾辞の 8 モデルだけ**を許可リストで許可します。実測: 一覧 40 件（キーで 200）・`-free` は 8 件。**キーの権利が無いと推論は 403 `Model access is disabled`**（無料モデルも同じ） |
-
-- Groq / Cloudflare / Gemini / Vercel / Ollama / Z.ai / Mistral / ModelScope / Cerebras / SambaNova / Novita / SiliconFlow / LongCat / opencode は、確認変数がそろうまでモデル一覧取得も推論も行いません。これは契約プランをAPIから検証する仕組みではなく、利用者の明示確認です。プランやBilling設定を変更したら、確認変数を解除して再確認してください。
-- Groq / Cloudflare / Gemini / Vercel / Z.ai はコード側のFreeモデル許可リストに含まれるIDだけを呼び出し、明示指定でも有料・未許可モデルを拒否します。
-- Z.ai は**提供元の一覧 API が Free の ID を返さない**ため（実測: 有料の旗艦だけ 11 件）、公表された Free の ID を在庫として補います（許可リスト方式 + `synthesize_free_ids`）。他の許可リスト方式（Groq / Cloudflare / Gemini / Vercel）は一覧が ID を返すので補いません。Mistral / ModelScope は Free 判定を API が返さないのでクレジット枠＋プラン確認で扱い、対象は `probe` で確認します。
-- Ollama は無料対象の範囲が非公開でAPIから判定できないため許可リストを作らず、クレジット枠として扱います。**対象外のモデルは提供元が 402 を返し**、フォールバックします（モデルの失敗としては記録しません）。Vercel も同様に、無料対象はカタログのごく一部です。Free枠・モデルの提供条件は変更されるため、最新の提供元ページも確認してください。
-</details>
-
-#### Hugging Face が既定で出ない理由（v0.53.0）
-
-2026-11-16 に **HF のチャット推論ルータは OpenRouter のものへ置き換わりました**（URL・トークンはそのまま・課金は HF アカウント・HF の手数料なし・**独自のプロバイダキーは使えません**）。実測（2026-11-17）:
-
-| 項目 | 実測値 |
-|---|---|
-| `/v1/models` | 164 件（38 ラボ）。`providers[].is_free` は**全件 false**・価格 0 の提供元も 0 件 |
-| 推論 | 全件 `402`「Purchase pre-paid credits」。`/api/whoami-v2` は `isPro=false / canPay=false / billingMode=prepaid` |
-| モデル ID の接尾辞 | `:提供元` / `:fastest` / `:cheapest` が使える。**`:free` は提供元名として扱われ 400** |
-| OpenRouter 側 | 470 モデル・`:free` 14 件。HF と同じモデルは `hugging_face_id` で対応づく（HF の 164 件のうち 116 件） |
-
-このサーバーは「Free と判定したモデルだけを使う」契約なので、**Free の在庫が 0 件の HF は既定で一覧・自動選抜に出しません**（`freeagent_models` には「既定は非表示」と戻し方つきで出ます）。使う場合だけ:
-
-```bash
-# PRO の月次クレジット / 前払いクレジットで使う（課金は HF アカウント）
-FREEAGENT_HF_CREDITS=1
-```
-
-`/api/whoami-v2` が「PRO でも支払い手段でもない」と答えた場合は、申告しても在庫に載せません（必ず 402 になるため）。**HF と OpenRouter は同じルータなので、同じモデルを 2 つの独立した意見として数えません**（`hub/<モデルID>` で同一視）。
-
-全プロバイダ未設定でも、知識検索と思考ノート（サブを呼ばない範囲）は使えます。
-
-### 🔐 知識検索（検索ソース）のキー
-
-検索は**基本的にキー不要**です。OpenAlex と GitHub は設定を推奨し、
-**CiNii と Libraries.io は利用者自身のキーが必須**です。GitHub のコード検索にもトークンが必要です。
-
-| 変数 | 対象ソース | 効果・注意点 |
-|---|---|---|
-| `OPENALEX_API_KEY` | openalex | 匿名検索が提供元側で止められることがあり（実測 503/429）、キーで回避。[API 設定](https://openalex.org/settings/api) |
-| `GITHUB_TOKEN` / `GH_TOKEN` | github | コード検索は必須。枠はエンドポイント別（認証あり: リポジトリ / Issue 30 req/分・コード 10 req/分。未認証はどちらも 10 req/分） |
-| `FREEAGENT_MAILTO` | crossref / openalex / datacite | キーではなく連絡先。polite pool に入り安定します |
-| `FREEAGENT_CINII_APPID` | cinii | **このソースを使う場合は必須**。CiNii Research の[利用登録](https://support.nii.ac.jp/ja/cinii/api/developer)で取得したアプリケーションID。未設定なら cinii は HTTP を出さず、登録先を案内します |
-| `FREEAGENT_LIBRARIESIO_KEY` | librariesio | **このソースを使う場合は必須**。[Libraries.io](https://libraries.io/account)の無料アカウントで取得する API キー。未設定なら librariesio は HTTP を出さず、登録先を案内します（60 req/分） |
-| `FREEAGENT_QIITA_TOKEN` | qiita | **任意**（キーが無くても 60 回/時で動きます）。[個人用アクセストークン](https://qiita.com/settings/tokens/new)を設定すると 1,000 回/時に上がり、アクセス間隔が 60 秒 → 3.6 秒になります |
-| `FREEAGENT_NVD_API_KEY` | nvd | **任意**。無認証は 5 req/30s（6 秒間隔）で、キーを入れると 50 req/30s（0.6 秒間隔）に上がります。[NVD API Key](https://nvd.nist.gov/developers/request-an-api-key) |
-| `FREEAGENT_ZBMATH_ACK` | zbmath | **このソースを使う場合は必須**（`1`）。zbMATH Open API の[利用規約](https://static.zbmath.org/legal/api-terms-and-conditions.html)への同意の申告。未設定なら zbmath は HTTP を出さず規約の URL を案内します（**同意の判断は利用者**。サーバーは代わりに同意しません） |
-| `FREEAGENT_NVD_INTERVAL` / `FREEAGENT_TERRAFORM_INTERVAL` / `FREEAGENT_ZBMATH_INTERVAL` | nvd / terraform / zbmath | アクセス間隔（秒）。既定は nvd 6.0（キーあり 0.6）/ terraform 1.0 / zbmath 1.0 |
-
-キーも規約同意も無しで動くのは **27 ソース**です（30 ソースのうち、下の 3 つを除いた全部）:
-`wikipedia` / `wikidata` / `arxiv` / `crossref` / `openalex` / `github` / `datacite` / `openaire` /
-`zenodo` / `ror` / `doaj` / `npm` / `crates` / `osv` / `ietf` / `inspirehep` / `oeis` / `hfhub` /
-`hn` / `swh` / `ia` / `qiita` / `openreview` / `mdn` / `devdocs` / `nvd` / `terraform`。
-このうち `openalex` と `github` は、キーを入れると枠と安定性が上がります（無くても動きます）。
-`nvd` はキー無しだと 5 req/30s（6 秒間隔）に制限されます。
-
-**必須なのは `cinii` と `librariesio` の 2 つ**で、利用者自身の appid / API キーが要ります
-（未設定なら HTTP を出さずに登録先を案内。利用目的に当たるかの判断は利用者。SPEC §6.7 / §6.10）。
-加えて **`zbmath` は利用規約への同意が前提**です（同意の申告が無ければ HTTP を出しません。SPEC §6.42）。
-
-### 📤 キーの渡し方
-
-**stdio（既定）では、このサーバーは `.env` を自動で読みません。** Hermes の MCP `env` へ渡してください。
-最近の Hermes は [環境変数参照](https://hermes-agent.nousresearch.com/docs/reference/mcp-config-reference#environment-variable-references)
-を解決できるので、キーを Hermes のアクティブプロファイルの秘密情報として保存済みなら、値を重複保存せず参照を設定できます。
-
-> **実測（Linux / Hermes v0.23.1）**: stdio で繋いだ場合、Hermes は MCP の子プロセスへ安全な環境変数と設定の `env:` だけを渡します。`~/.hermes/.env` にキーがあっても**子プロセスには届きません**。その状態の `freeagent_models` は全プロバイダが「キー未設定 → 検索のみ」、Free 候補 **0 件**になり、一覧は出るが**推論はできません**。同じ日に常駐 HTTP へ切り替えると同じ呼び出しが 4 プロバイダ有効・Free 71 件を返しました。**常駐 HTTP を勧める理由は速さではなく「推論が成立するか」**です。
-
-#### 常駐 HTTP のとき（MCP `env` は届きません）
-
-常駐 HTTP（上の「Windows で常駐させる」「Linux / macOS で常駐させる」）では、サーバーは**別プロセス**
-なので MCP `env` は届きません。launcher（`run_server.pyw` / `run_server.py`）が起動時に次の 2 つを読みます
-（**すでに環境にある値は上書きしません**。値はログに出ず、名前だけが出ます）。
-
-| ファイル | 何を書くか |
-|---|---|
-| `%LOCALAPPDATA%\hermes\.env`（Linux / macOS は `~/.hermes/.env`） | Hermes が使っているキー（`OPENROUTER_API_KEY` / `NVIDIA_API_KEY` / `HF_TOKEN` / `GEMINI_API_KEY` / `OLLAMA_API_KEY` / `GLM_API_KEY` / `GH_TOKEN`、追加プロバイダなら `CEREBRAS_API_KEY` / `SAMBANOVA_API_KEY` / `NOVITA_API_KEY` / `SILICONFLOW_API_KEY` / `LONGCAT_API_KEY` / `OPENCODE_ZEN_API_KEY` など） |
-| `%LOCALAPPDATA%\hermes\freeagent-service\freeagent.env`（Linux / macOS は `~/.hermes/freeagent-service/freeagent.env`） | 常駐サーバー固有の確認フラグ（`FREEAGENT_*`）。`install_resident.py --write`（または `install_resident_windows.py --write`）が**無いときだけ**作ります |
-
-- 反映には**常駐サーバーの再起動**が要ります（見張りタスクは生存確認だけで、動いている
-  プロセスの環境は読み直しません）。
-- 読み込むファイルを差し替えたいときは `FREEAGENT_ENV_FILE` を設定します。
-- **Hermes のセッションから起動し直しても、そのセッションの環境変数は持ち込みません**（Windows の launcher）。
-  対話セッションや KANBAN ワーカーの端末から worker を起動すると、常駐プロセスは親の環境を引き継ぎます
-  （実測: ログオン起動は `.env` から 48 個読むのに、セッションからの再起動では 25 個＝残りは親の環境に既にありました）。
-  「すでに環境にある値は上書きしない」規則のため、そのセッションが一時的に設定した `FREEAGENT_STATE_DIR` などが
-  常駐に居座ります。launcher は**Hermes が起動した親から来たとき（レジストリに無い `HERMES_*` が環境にあるとき）だけ**、
-  レジストリ（ユーザー／システムの環境変数）に無い `FREEAGENT_*` / `HERMES_*` / `TERMINAL_*` / `TMPDIR` と、
-  env ファイルが定義している名前を落としてからファイルを読みます（＝親の値ではなくファイルの値で起動します）。落とした名前はログに `[env] dropped N session-inherited vars: …` と出ます（値は出ません）。
-  Windows の「環境変数」設定に登録した値と、`FREEAGENT_ENV_FILE` / `HERMES_PROXY_LOG` / `HERMES_PROXY_FORCE_START` は残ります。
-  意図して持ち込みたいときは `FREEAGENT_KEEP_SESSION_ENV=1` を付けて起動します。
-- **値の後ろにインラインコメントを書かないでください**（`KEY=1  # 説明` は値に混ざり、
-  確認フラグが有効になりません。launcher はコメントを落としますが、他の読み手では落ちません）。
-  説明は行を分けて書きます。
-
-```bash
-# Bash / Git Bash 用。シングルクォートでシェルによる ${...} 展開を防ぐ。
-# 秘密情報は Hermes 側に別途保存済みであることが前提。参照だけではキーは作られません。
-hermes config set mcp_servers.freeagent-bind.env.OPENROUTER_API_KEY '${OPENROUTER_API_KEY}'
-hermes config set mcp_servers.freeagent-bind.env.NVIDIA_API_KEY '${NVIDIA_API_KEY}'
-hermes config set mcp_servers.freeagent-bind.env.HF_TOKEN '${HF_TOKEN}'
-```
-
-<details>
-<summary>追加プロバイダと検索キーの設定例を開く</summary>
-
-**使う提供元の行だけ設定してください。** 以下の `1` は利用者による条件確認です。
-確認していないプランやデータ条件を、例のまま有効化しないでください。
-
-```bash
-# キーだけでは有効化されず、プラン/データ条件の確認後に確認変数を設定します。
-hermes config set mcp_servers.freeagent-bind.env.GROQ_API_KEY '${GROQ_API_KEY}'
-hermes config set mcp_servers.freeagent-bind.env.FREEAGENT_GROQ_FREE_TIER '1'
-hermes config set mcp_servers.freeagent-bind.env.CLOUDFLARE_API_TOKEN '${CLOUDFLARE_API_TOKEN}'
-hermes config set mcp_servers.freeagent-bind.env.CLOUDFLARE_ACCOUNT_ID '${CLOUDFLARE_ACCOUNT_ID}'
-hermes config set mcp_servers.freeagent-bind.env.FREEAGENT_CLOUDFLARE_FREE_PLAN '1'
-hermes config set mcp_servers.freeagent-bind.env.GEMINI_API_KEY '${GEMINI_API_KEY}'
-hermes config set mcp_servers.freeagent-bind.env.FREEAGENT_GEMINI_FREE_TIER '1'
-hermes config set mcp_servers.freeagent-bind.env.FREEAGENT_GEMINI_UNPAID_DATA_ACK '1'
-hermes config set mcp_servers.freeagent-bind.env.AI_GATEWAY_API_KEY '${AI_GATEWAY_API_KEY}'
-hermes config set mcp_servers.freeagent-bind.env.FREEAGENT_VERCEL_FREE_TIER '1'
-hermes config set mcp_servers.freeagent-bind.env.OLLAMA_API_KEY '${OLLAMA_API_KEY}'
-hermes config set mcp_servers.freeagent-bind.env.FREEAGENT_OLLAMA_FREE_PLAN '1'
-hermes config set mcp_servers.freeagent-bind.env.OPENALEX_API_KEY '${OPENALEX_API_KEY}'
-hermes config set mcp_servers.freeagent-bind.env.GITHUB_TOKEN '${GITHUB_TOKEN}'
-hermes config set mcp_servers.freeagent-bind.env.FREEAGENT_MAILTO 'you@example.com'
-# CiNii を使う場合のみ。値は自分の appid（他人と共有しない）
-hermes config set mcp_servers.freeagent-bind.env.FREEAGENT_CINII_APPID '<appid>'
-hermes config set mcp_servers.freeagent-bind.env.FREEAGENT_LIBRARIESIO_KEY '${FREEAGENT_LIBRARIESIO_KEY}'
-# Qiita のトークン（任意。未認証でも 60 回/時で動くが、入れると 1,000 回/時）
-hermes config set mcp_servers.freeagent-bind.env.FREEAGENT_QIITA_TOKEN '${FREEAGENT_QIITA_TOKEN}'
-```
-
-</details>
-
-キーを直接 `env` に設定する方法もありますが、設定ファイルとシェル履歴に残る可能性があります。
-**キーをチャットに貼ったり、リポジトリへコミットしたりしないでください。** 変更後は Hermes を再起動します。
-HF は `HUGGINGFACE_API_KEY` / `HUGGINGFACEHUB_API_TOKEN` も読みます。
-
-### 🔬 モデルを確認する（上級者向け）
-
-まず `freeagent_models` で検索し、少数を生存確認してから、返った ref を使用します。
-以下は各ツールへ渡す引数の例です（そのまま端末で実行するコマンドではありません）。
-
-```jsonc
-// freeagent_models: NVIDIA の Free 候補を 2 件だけ実際に呼ぶ
-{"provider": "nvidia", "free_only": true, "probe": true, "limit": 2, "probe_limit": 2}
-// freeagent_ask: 上の結果の ref を単数の model へ渡す
-{"prompt": "接続確認。ひと言だけ答えて。", "model": "<結果の ref>"}
-```
-
-確認結果は品質統計・クールダウン・認証の記憶に反映されます。
-タイムアウト・429・空応答などの候補は残すため、自動選抜で再び試される場合があります。
-404/410 のクールダウンは既定 1 時間、認証の記憶は既定 15 分です。
+| `FREEAGENT_GITHUB_TOKEN`（または `GITHUB_TOKEN`） | github | コード検索は必須。リポジトリ / Issue 検索より厳しい枠です |
+| `FREEAGENT_CINII_APPID` | cinii | このソースを使うなら必須（未設定は HTTP を出さない） |
+| `FREEAGENT_LIBRARIESIO_KEY` | librariesio | このソースを使うなら必須（未設定は HTTP を出さない） |
+| `FREEAGENT_ZBMATH_ACK=1` | zbmath | 利用規約への同意の申告（未設定は HTTP を出さない） |
+| `FREEAGENT_QIITA_TOKEN` | qiita | 任意。未認証は 60 回/時、設定すると 1,000 回/時 |
+| `FREEAGENT_NVD_API_KEY` | nvd | 任意。設定すると間隔が 6 秒 → 0.6 秒（`FREEAGENT_NVD_INTERVAL` で上書き可） |
 
 ## 📚 知識バックエンド
 
-**検索先は30ソースです。何も指定しなければ既定の6ソースだけを使います。**
-`sources` を指定すると、指定したソースだけを検索します（既定の6ソースに追加されるのではありません）。
+**検索先は 30 ソースです。何も指定しなければ既定の 6 ソースだけを使います。**
+`sources` を指定すると、指定したソースだけを検索します（既定の 6 ソースに追加されるのではありません）。
 
 **まず「何を探したいか」で選んでください**（30 ソースすべてが、どれかの行に入っています）。
 
@@ -1410,555 +411,92 @@ HF は `HUGGINGFACE_API_KEY` / `HUGGINGFACEHUB_API_TOKEN` も読みます。
 
 先に知っておくと迷わない 3 点:
 
-- **英語の語で指定するソース**: `arxiv` / `openreview` / `ia` / `nvd` / `terraform` / `zbmath`。日本語のままでは 0 件（`zbmath` は 404）なので、サーバーは HTTP を出さずに理由を返します（`crossref` などは日本語でも引けますが、無関係な結果が混じります）。
+- **英語の語で指定するソース**: `arxiv` / `openreview` / `ia` / `nvd` / `terraform` / `zbmath`。日本語のままでは 0 件になるため、サーバーは HTTP を出さずに理由を返します。
 - **利用者自身のキー・登録が要るソース**: `cinii`（appid） / `librariesio`（API キー） / `zbmath`（規約同意の申告）。未設定なら案内を返して HTTP を出しません。
-- **summary が抄録ではなく目録・属性の整形になるソース**: `ror` / `swh` / `ia` / `hfhub` / `zenodo` / `zbmath`。`cinii` は抄録を返さないので常に `metadata_only` で、`freeagent_grounded` の本文根拠には入りません（`zbmath` もレビュー本文が無い行は `metadata_only`）。
+- **summary が抄録ではなく目録・属性の整形になるソース**: `ror` / `swh` / `ia` / `hfhub` / `zenodo` / `zbmath`。
 
 **取得するのは説明・抄録・目録までで、原典の全文を取得する機能ではありません。**
 
-### 場面によって取り方が違います（変わるのは 2 ソース・根拠の充填率）
-
-**書誌を広く集めたい場面**（`freeagent_lookup`）と、**本文の根拠が要る場面**（`freeagent_grounded`）では、
-**2 つのソースだけ引き方が変わります**（Crossref と Hacker News）。根拠の要る場面では同じクエリでも
-**引用の中身が変わり**、書誌だけの結果は注入されません。
-
-| 場面 | crossref | Hacker News |
-|---|---|---|
-| `freeagent_lookup`（書誌を広く） | 絞り込まない | story だけ |
-| `freeagent_grounded`（本文根拠が要る） | **`has-abstract:true` で絞る**（充填率 27% → 100%） | **議論のコメントも探す**（story の本文はほぼ空 → 0% → 100%） |
-
-> Hacker News の story は**リンク投稿**なので本文が無く、根拠になりません。
-> 議論の中身は**コメント**に書いてあります（`freeagent_grounded` は comment も検索します）。
-
-**残りの 28 ソースは `lookup` と `grounded` で同じ引き方をします。** 違いは、本文根拠の無い引用
-（`metadata_only`）を `grounded` がプロンプトに注入しないことだけです。
-
-### 🔎 質問は日本語のまま、検索語だけ英語にする（`search_query`）
-
-`freeagent_grounded` は**質問文**と**検索語**を分けられます（v0.26.0）。arXiv / OpenReview / IA は
-**英語の語でしか引けない**ので、日本語の質問をそのまま検索語にすると根拠が薄くなります
-（Crossref は日本語でも引けますが、無関係な論文が混じります）。
-
-```json
-{"question": "大規模言語モデルのスケーリング則は何ですか",
- "search_query": "large language model scaling laws",
- "sources": ["arxiv", "crossref", "openalex"]}
-```
-
-実測（この環境・`sources` は上の 3 つ・`limit=3`）:
-
-| 検索語 | 結果 |
-|---|---|
-| 質問文のまま（日本語） | arxiv は「英語の語で引く必要があります」で 0 件。crossref は**無関係な中国語の LLM 論文 6 件** |
-| `search_query`（英語） | **7 件**。先頭は "Scaling Laws for Downstream Task Performance of Large Language Models" など狙いどおり |
-
-省略すると従来どおり `question` をそのまま検索語にします（`search_query` は結果にも入るので、
-どちらで引いたかは返り値から分かります。本文には質問文と違うときだけ「検索語: …」を出します）。
-
-### 📗 既定の6ソース
+### 📗 既定の 6 ソース
 
 | ソース名 | 取得するもの | 注意点 |
 |---|---|---|
-| `wikipedia` | 検索結果と記事の導入部 | **言語は問いから自動**（日本語・中国語・韓国語なら `ja`、それ以外は `en`。`lang` で明示も可）。**正式名称がそのままタイトルの記事は先頭に昇格**します（日本語の複合語は検索順位が崩れるため。SPEC §6.13 / §6.14） |
+| `wikipedia` | 検索結果と記事の導入部 | 言語は問いから自動（日本語・中国語・韓国語なら `ja`、それ以外は `en`。`lang` で明示も可） |
 | `wikidata` | QID・ラベル・説明・構造化データ | ラベルがない項目もあります |
-| `arxiv` | プレプリントのメタデータ・アブストラクト | 3 秒間隔で直列化。プレプリントは査読済みとはなりません。**英語の語で指定**（日本語クエリは 0 件） |
-| `crossref` | DOI・論文のメタデータ・公開されているアブストラクト | アブストラクトがない論文もあります（実測の充填率は平均 27%）。`freeagent_grounded` は**抄録の有る論文に絞る**ので根拠が尽きません（SPEC §6.18） |
-| `openalex` | 論文のメタデータ・被引用数・アブストラクト | 匿名検索の制限あり。API キーを推奨 |
-| `github` | リポジトリ / Issue / コードの検索結果。コード検索は一致箇所の**断片**（`snippet`）も返す | コード検索はトークン必須（10 req/分）。**ライセンス情報を含まない**ので取り込み前に確認 |
+| `arxiv` | プレプリントのメタデータ・アブストラクト | 3 秒間隔で直列化。英語の語で指定。プレプリントは査読済みとはなりません |
+| `crossref` | DOI・論文のメタデータ・公開されているアブストラクト | アブストラクトがない論文もあります |
+| `openalex` | 論文のメタデータ・被引用数・アブストラクト | 匿名検索の制限がある場合があります |
+| `github` | リポジトリ / Issue / コードの検索結果 | コード検索はトークン必須。ライセンス情報を含まない |
 
-### 📘 明示指定で使う24ソース
+### 📘 明示指定で使う 24 ソース
 
 通常の検索には自動で追加されません。表の名前を会話で指定してください。
 
 | ソース名 | 取得するもの | 注意点 |
 |---|---|---|
-| `datacite` | DOIメタデータ・抄録、研究データ | `datacite_kind`: `all` / `arxiv` / `dataset`。各語を引用したAND検索＋関連度順 |
-| `openaire` | Graph V3の論文書誌・抄録・掲載先 | 匿名API。60.1秒間隔で制御。抄録欠落あり、OpenAIREのクレジットを表示 |
-| `zenodo` | 研究データ・ソフトウェア・論文等の公開メタデータ | 説明・注記を取得。全文/ファイルは取得しない。メタデータCC0とファイル条件を分離 |
-| `ror` | 研究機関の候補・種別・国・都市・設立年 | v2の構造化情報。論文検索ではなく機関情報の補完。機関を自動同定しない |
-| `doaj` | オープンアクセス誌の記事メタデータ・抄録 | 記事メタデータはCC0。OA記事限定。OpenAlexが不安定なときの科学系検索の受け皿 |
-| `npm` | npm パッケージの検索結果（名前・説明・版・リンク） | 説明は登録者の自己申告で、品質・安全性の審査結果ではありません |
-| `crates` | crates.io のクレート検索結果（名前・説明・版・DL数） | 同上。Rust パッケージ。GitHub の検索枠を消費しません |
-| `cinii`（**appid 必須**） | CiNii Research の日本語文献の書誌（タイトル・著者・資料名・巻号頁・発行年・DOI/NAID/NCID/ISBN・種別） | **利用者自身の appid** を `FREEAGENT_CINII_APPID` に設定したときだけ動きます（未設定なら登録先を案内して HTTP を出しません）。**抄録は返らない**ので本文根拠には使わず、書誌のみです |
-| `osv` | パッケージの既知脆弱性（OSV スキーマ。ID・概要・別名 CVE・深刻度・影響パッケージ） | キー不要・公称レート無し。パッケージ名は PyPI / npm / crates.io / Go / Maven / RubyGems / NuGet / Packagist / Hex / Pub の順に照合し、Maven は `groupId:artifactId` の形が必要。`CVE-` / `GHSA-` / `PYSEC-` 等のIDなら直引き |
-| `ietf` | RFC / Internet-Draft の書誌と抄録（RFC 番号・標準レベル・ページ数・版） | キー不要。`RFC 9110` / `rfc9110` / `9110` は name 直引き、`draft-...` は名前部分一致、それ以外は**タイトルの 1 語部分一致**（複数語は最長語で引いて全語一致を優先）。全文検索ではありません。文書は英語 |
-| `inspirehep` | 素粒子物理の文献（表題・抄録・DOI・arXiv ID・被引用数） | データは CC0。DOI があれば DOI を出典 URL にします |
-| `oeis` | 整数列（A 番号・名前・先頭項・キーワード） | CC BY-SA 4.0 で**出典表示が必須**。数列そのものでも語でも引けます |
-| `hfhub` | Hugging Face Hub のモデル（ID・タスク・ライブラリ・DL 数・likes・ライセンスタグ） | モデルごとにライセンス・品質が異なります。summary は `structured_record` |
-| `hn` | Hacker News の投稿（表題・本文・点数・コメント数・投稿者） | Algolia HN Search 経由。**帰属表示が必須**（"Search by Algolia"）。リンク投稿は本文が無く `metadata_only`。引用 URL は HN の投稿で、記事 URL は `extra.article_url` に残します |
-| `swh` | Software Heritage のリポジトリ（origin）の URL・取得方式 | 公開コードの長期アーカイブ。**コード本文は取得しません**。summary は `structured_record`。API 利用規約はポイントアクセス可・大量抽出不可 |
-| `librariesio`（**キー必須**） | 19+ のパッケージ登録簿を横断した検索（名前・説明・版・DL数・ライセンス） | **利用者自身の無料 API キー**を `FREEAGENT_LIBRARIESIO_KEY` に設定したときだけ動きます（未設定なら登録先を案内して HTTP を出しません）。説明は登録者の自己申告 |
-| `ia` | Internet Archive のアイテム（歴史的な計算機マニュアル・書籍・ソフト等のタイトル・作成者・年・メディア種別・DL数） | **query は英語の語で指定**します。日本語（CJK）クエリは IA 側が拒否するため、HTTP を出さずにエラーを返します（実測 10/10）。`title:(語 AND 語)` に組み直して引きます。summary は**目録・アップロード者の注記**で抄録ではありません。本文は取得しません |
-| `qiita` | Qiita の技術記事（タイトル・本文の抜粋・タグ・Likes・Stock・コメント数・投稿者・更新日時） | キー不要。検索構文（`tag:Python` / `user:foo` / `created:>2026-01-01` / `stocks:>50`）が使えます。**未認証は 60 回/時**なので、同じ問いはキャッシュで即返りますが**別の問いは 1 分待ち**ます。`FREEAGENT_QIITA_TOKEN` を設定すると 1,000 回/時・間隔 3.6 秒。記事の著作権は投稿者に帰属します |
-| `openreview` | OpenReview の会議論文（タイトル・抄録・著者・会議名・**査読状態**・forum URL） | **query は英語の語で**指定します（日本語クエリは 0 件なので HTTP を出しません）。会議名に `Poster` / `Spotlight` / `Oral` / `Workshop` / **`Withdrawn`** / **`Desk Rejected`** が出るので、撤回済みを根拠に使う前に確認できます（機械可読な `kind` の値は下の折りたたみ）。レート制限の公表値が無いため **1 req/s に自制**（`FREEAGENT_OPENREVIEW_INTERVAL`） |
-| `mdn` | MDN Web Docs の Web 技術ドキュメント（HTML/CSS/JS/Web API 等のタイトル・公式要約・URL） | 公開検索 API（`/api/v1/search`）。**帰属表示が必須**（Mozilla contributors, CC-BY-SA 2.5）。`lang` でロケール指定可（省略時 `en-US`）。内容は Web 技術に特化 |
-| `devdocs` | DevDocs の 779+ docset の索引（Python/JavaScript/React/Django/PostgreSQL 等の API 名・パス・URL） | `doc` で docset slug を指定して index を引く（例: `doc="python~3.14"`）。`doc` 省略時は `query` に一致する docset の一覧を返す。本文は取得しない（`metadata_only`）。各 docset のライセンスに従う |
-| `nvd` | NIST 脆弱性データベースの CVE（**キーワードで引ける**）。ID・英語の説明文・CVSS スコア/深刻度・参照件数・公開日 | `osv` が ID とパッケージ名しか受けないのに対し、`sql injection` のような**脆弱性クラスで引けます**。無認証は 5 req/30s なので既定 6 秒間隔（`FREEAGENT_NVD_API_KEY` で 50 req/30s・0.6 秒）。帰属表示「This product uses the NVD API but is not endorsed or certified by the NVD」が必須 |
-| `terraform` | Terraform Registry の公開モジュール（`namespace/name/provider`・説明・DL 数・GitHub source・版） | 公式 API の `/v1/modules/search?q=`。**説明はモジュール公開者の自己申告**（`registry_description`）。レート公表が無いので 1 req/s に自制（`FREEAGENT_TERRAFORM_INTERVAL`） |
-| `zbmath`（**規約同意が必須**） | 数学の書誌（タイトル・著者・掲載誌・年・zbMATH 識別子）と **MSC 分類**、レビュー本文がある場合はその抜粋、DOI/arXiv リンク | **利用規約への同意の申告**（`FREEAGENT_ZBMATH_ACK=1`）が無い限り HTTP を出しません（FIZ Karlsruhe・データは CC BY-SA 4.0・帰属表示と項目ごとの license 遵守が義務）。**抄録は返らない**ので書誌だけの行は `metadata_only`。英語の語が必須で、各語を引用して AND に組み直します |
-
-**追加24ソースを毎回自動送信することはありません**（指定したときだけ引きます）。未知の名前は報告し、
-同じ名前の重複指定は1回にまとめます。`limit` は**各ソースの上限**で、全体の結果は重複除去などで
-減るため、合計件数を保証する値ではありません。
+| `datacite` | DOI メタデータ・抄録、研究データ | `datacite_kind`: `all` / `arxiv` / `dataset` |
+| `openaire` | 論文書誌・抄録・掲載先 | 匿名 API（60 秒間隔） |
+| `zenodo` | 研究データ・ソフトウェア・論文等の公開メタデータ | 全文・ファイルは取得しない |
+| `ror` | 研究機関の候補・種別・国・都市・設立年 | 論文検索ではなく機関情報の補完 |
+| `doaj` | オープンアクセス誌の記事メタデータ・抄録 | OA 記事限定 |
+| `npm` | npm パッケージの検索結果 | 説明は登録者の自己申告 |
+| `crates` | crates.io のクレート検索結果 | 説明は登録者の自己申告 |
+| `cinii`（**appid 必須**） | CiNii Research の日本語文献の書誌 | 抄録は返らないので書誌のみ |
+| `osv` | パッケージの既知脆弱性（ID・概要・別名 CVE・深刻度・影響パッケージ） | パッケージ名か CVE/GHSA などの ID で引く |
+| `ietf` | RFC / Internet-Draft の書誌と抄録 | 文書は英語。`RFC 9110` / `draft-...` など |
+| `inspirehep` | 素粒子物理の文献 | DOI があれば DOI を出典 URL にします |
+| `oeis` | 整数列（A 番号・名前・先頭項） | CC BY-SA 4.0 で出典表示が必須 |
+| `hfhub` | Hugging Face Hub のモデル | ライセンス・品質はモデルごとに異なります |
+| `hn` | Hacker News の投稿 | 帰属表示が必須。grounded ではコメントも検索します |
+| `swh` | Software Heritage のリポジトリ URL・取得方式 | コード本文は取得しません |
+| `librariesio`（**キー必須**） | パッケージ登録簿の横断検索 | 説明は登録者の自己申告 |
+| `ia` | Internet Archive のアイテム（マニュアル・書籍・ソフト等） | 英語の語で指定。summary は目録・注記 |
+| `qiita` | Qiita の技術記事（本文抜粋・タグ・Likes 等） | 未認証は 60 回/時（トークンで 1,000 回/時） |
+| `openreview` | OpenReview の会議論文と査読状態 | 英語の語で指定。撤回済みの確認にも使えます |
+| `mdn` | MDN Web Docs の Web 技術ドキュメント | 帰属表示が必須。Web 技術に特化 |
+| `devdocs` | DevDocs の API 索引 | `doc` で docset slug を指定（例 `python~3.14`）。本文は取得しない |
+| `nvd` | NIST NVD の CVE（キーワードで引ける） | 英語の語か CVE 番号。`FREEAGENT_NVD_API_KEY` で間隔短縮 |
+| `terraform` | Terraform Registry の公開モジュール | 英語の語で指定。説明は公開者の自己申告 |
+| `zbmath`（**規約同意が必須**） | 数学の書誌と MSC 分類、レビュー抜粋 | 英語の語で指定。`FREEAGENT_ZBMATH_ACK=1` が必要 |
 
 ### 💡 目的別の頼み方
-
-以下は会話へ入力する例です。最初に「`freeagent_lookup` で」と添えると、検索だけを頼めます。
 
 | 目的 | 頼み方の例 | ソース名 |
 |---|---|---|
 | 論文検索を広げる | 「量子計算の論文を DataCite と OpenAIRE から探して」 | `datacite`, `openaire` |
-| オープンアクセス論文を探す | 「DOAJ で Transformer の論文を探して」 | `doaj` |
 | 研究データを探す | 「DataCite の dataset モードと Zenodo でグラフェンの研究データを探して」 | `datacite`, `zenodo` |
-| 研究機関を調べる | 「ROR で CERN の機関候補を探して」 | `ror` |
-| 日本語文献を探す | 「CiNii で圧電材料の文献を探して。書誌情報だけでよい」 | `cinii`（appid 必須） |
+| 日本語文献を探す | 「CiNii で圧電材料の文献を探して。書誌情報だけでよい」 | `cinii` |
 | パッケージを探す | 「npm と crates.io で JSON スキーマ検証のパッケージを探して」 | `npm`, `crates` |
-| 登録簿を横断検索する | 「Libraries.io で JSON スキーマ検証のパッケージを探して」 | `librariesio`（キー必須） |
 | 既知の脆弱性を調べる | 「OSV で jinja2 の既知脆弱性を調べて」 | `osv` |
-| 脆弱性クラスから CVE を探す | 「NVD で sql injection の CVE を調べて」 | `nvd`（**英語の語で**） |
+| 脆弱性クラスから CVE を探す | 「NVD で sql injection の CVE を調べて」 | `nvd` |
 | インフラのモジュールを探す | 「Terraform Registry で aws vpc のモジュールを探して」 | `terraform` |
-| 数学の書誌と分類を引く | 「zbMATH で moduli space の論文を調べて」 | `zbmath`（規約同意が必須・**英語の語で**） |
 | 標準文書を調べる | 「IETF で RFC 9110 の概要を調べて」 | `ietf` |
-| 物理・数学・ML を調べる | 「INSPIRE-HEP でヒッグス粒子の論文を」「OEIS で Fibonacci 数列を」「HF Hub で Llama を探して」 | `inspirehep`, `oeis`, `hfhub` |
+| 数学の書誌を引く | 「zbMATH で moduli space の論文を調べて」 | `zbmath` |
 | 開発者の議論を探す | 「Hacker News で Rust の所有権についての議論を探して」 | `hn` |
 | 会議論文と採択状況を調べる | 「OpenReview で mixture of experts の論文と採択状況を調べて」 | `openreview` |
-| アーカイブの存在を調べる | 「Software Heritage に cargo のリポジトリがあるか調べて」 | `swh` |
-| 当時の一次資料を探す | 「Internet Archive で FORTRAN のマニュアルを探して」 | `ia`（**英語の語で**） |
-| 日本語の技術記事を探す | 「Qiita で Python の非同期処理の記事を探して」 | `qiita` |
-| Web 標準・API リファレンスを引く | 「MDN で AbortController の仕様を調べて」「DevDocs で Python 3.14 の asyncio を引いて」 | `mdn`, `devdocs` |
-
-**CiNii の利用目的は学術研究／非営利の情報利活用に限定され、appid の貸与・譲渡は禁止です。**
-自分の利用が条件を満たすか確認してから設定してください
-（[利用細則](https://support.nii.ac.jp/sites/default/files/cinii/webapi-term.pdf)・[登録先](https://support.nii.ac.jp/ja/cinii/api/developer)）。
-Zenodo は非軍事用途に限ります。各ソースの帰属表示と利用条件も守ってください。
-
-<details>
-<summary>上級者向け：検索引数・代替取得・引用の扱い</summary>
-
-ツールへ渡す引数の例（端末コマンドではありません）:
-
-```jsonc
-// DataCite経由でarXivのメタデータを取得
-{"query":"language model hallucination","sources":["datacite"],"datacite_kind":"arxiv","limit":2}
-// 研究データを検索（Dataset型でも品質を保証しません）
-{"query":"graphene","sources":["datacite"],"datacite_kind":"dataset","limit":2}
-// 分野横断検索
-{"query":"quantum computing","sources":["openaire"],"limit":2}
-// 公開研究成果のメタデータ（ファイルは取得しません）
-{"query":"graphene","sources":["zenodo"],"limit":2}
-// 研究機関の候補（論文抄録ではありません）
-{"query":"CERN","sources":["ror"],"limit":2}
-// オープンアクセス論文の検索（記事メタデータCC0）
-{"query":"transformer attention mechanism","sources":["doaj"],"limit":2}
-// プログラミング: npm / crates.io のパッケージ検索（説明は登録者の自己申告）
-{"query":"json schema validator","sources":["npm"],"limit":2}
-{"query":"async http client","sources":["crates"],"limit":2}
-// 日本語文献の書誌（利用者自身の appid が必要。抄録は返りません）
-{"query":"圧電材料","sources":["cinii"],"limit":2}
-// 脆弱性（パッケージ名は生態系を自動照合。Maven は groupId:artifactId）
-{"query":"jinja2","sources":["osv"],"limit":2}
-// 標準文書（RFC 番号・draft 名は直引き、それ以外はタイトルの1語一致）
-{"query":"RFC 9110","sources":["ietf"],"limit":2}
-// 物理・数学・ML
-{"query":"higgs boson","sources":["inspirehep"],"limit":2}
-{"query":"Fibonacci","sources":["oeis"],"limit":2}
-{"query":"llama","sources":["hfhub"],"limit":2}
-// プログラミング特化（HN は議論、SWH はリポジトリ、librariesio はキー必須の横断検索）
-{"query":"rust ownership","sources":["hn"],"limit":2}
-{"query":"kubernetes","sources":["swh"],"limit":2}
-{"query":"json schema validator","sources":["librariesio"],"limit":2}
-// 当時の一次資料（Internet Archive。**query は英語の語で**）
-{"query":"FORTRAN manual","sources":["ia"],"limit":2}
-// 会議論文（OpenReview。**query は英語の語で**。venue に採択・撤回が出る）
-{"query":"mixture of experts","sources":["openreview"],"limit":2}
-// 日本語の技術記事（Qiita。検索構文が使える）
-{"query":"tag:Python created:>2026-01-01","sources":["qiita"],"limit":2}
-// Web 技術ドキュメント（MDN）と開発者ドキュメント索引（DevDocs）
-{"query":"AbortController","sources":["mdn"],"limit":2}
-{"query":"python","sources":["devdocs"],"limit":2}
-// 自然語arXiv検索の失敗・遅延時にのみ、DataCiteの追加利用を明示許可
-{"query":"language model hallucination","sources":["arxiv"],"fallback":true,"limit":2}
-```
-
-`fallback` は既定 `false`。`true`（JSON真偽値）の場合のみ、arXivの429・5xx・接続障害等なら直ちに、
-応答待ちが既定2秒続けばDataCiteのarXiv限定検索を開始します。**全体8秒の締切は延長しません**。
-締切を過ぎてから新たな代替取得は開始しません。元のarXiv取得は裏で継続し、成功すればそのキャッシュを温めます。
-
-自然語の簡易検索だけが代替対象です。`ti:` / `cat:`等の検索式、引用符・括弧・AND/OR/NOT、新旧形式のarXiv IDや版指定は
-意味を勝手に変えず代替対象外にします。「該当なし」も障害と混同しません。
-DataCiteへの直接指定は自然語の各語をAND検索します。arXivと検索順位・更新反映・特定版の内容が同等とは保証しません。
-
-成功した代替は `arxiv → datacite（代替）` と実取得元を表示し、`results.arxiv.fallback.primary_error`に元の失敗を残します。
-両方が失敗した場合は `fallback_attempt.error` に代替の失敗も残します。
-
-Zenodoの`summary_kind=metadata_description`は説明・注記の抜粋で、ファイル本文ではありません。
-`license=CC0-1.0`はメタデータ、`file_license`/`access_right`は別のファイル条件です。メール欄は返さず、引用符付き/アドレスリテラルを含む説明等のメール表記も省略します。
-未対応の`@`表記が残ればその値を返しません。script/style等の非本文とHTMLコメントは除外し、除外だけの結果には本文番号を付けません。
-RORの`summary_kind=structured_metadata`は、種別・国・都市・状態・設立年の実属性を整形したものです。
-論文の抄録を作る処理ではなく、`established`を出版年にしないため`year`は空です。候補の順位を本人同定・機関同定の確定と解釈しません。
-
-OpenReview の引用には `kind` が付きます（`venueid` の末尾から決める機械可読な査読状態）:
-`published`（採択・掲載）/ `withdrawn`（撤回）/ `desk_rejected`（デスクリジェクト）/
-`rejected`（査読で不採択）/ `under_review`（未査読の投稿）/ `unknown`。
-**撤回・不採択の論文を「査読を通った根拠」として数えない**ために、`kind` と会議名の両方を残します。
-`/notes/search` 以外の一覧経路（`/notes?content.venueid=…`）は自動アクセスのチャレンジで 403 を返すため、
-その場合は「チャレンジ」として明示エラーにし、5xx のような再試行はしません（実測 2026-10-28）。
-
-本文が無い結果は、既存・追加ソースを問わず `metadata_only=true`。書誌探索には表示しますが、groundedの本文根拠には注入しません。
-agentでも本文根拠の引用番号を振らず、書誌は`bibliography`に分離します。
-DOI・URLの両方を別名として照合して引用を統合し、より長い本文と`providers`（配信元一覧）を残します。
-選択した本文の取得元は`summary_source`、各提供元のライセンス・種別は`provider_metadata`、クレジットは`attributions`へ保持します。
-URL別名の連鎖全体とDOI対応を先に調べ、曖昧な書誌を入力順で特定版へ割り当てません。
-agentの番号登録・返却でもDOIを優先し、同じURLの異なる版を落としません。
-本文の選択とは別に`doi`と`aliases`を保持するので、結果を再統合しても識別子が失われません。
-
-本文予算で読ませられなかった出典は、取得できていても引用成功とは認定しません。
-`injected_citations`が注入済み番号、groundedの`evidence_citation_count`が実際の本文根拠数です。
-agentは後のステップで未注入の出典を読ませた場合だけ、その番号を有効にします。
-**同じ論文の別配信元は独立した裏付けではありません**。版の異なるDOIは勝手に統合しません。
-
-</details>
-
-<details>
-<summary>検索の実出力・過去の速度計測・API利用条件を確認する</summary>
-
-第3段階の実stdio出力（2026-10-01、`CERN`・各2件。下記は実取得の表示）:
-
-```text
-出典 4 件（zenodo, ror）
-  ✓ zenodo (2 件・2.3 秒)
-      データ提供: Zenodo（メタデータCC0・ファイル条件は別） https://zenodo.org/
-      LISA promotional material — https://zenodo.org/records/13998413
-      2023 CERN openlab Annual Report — https://zenodo.org/records/14289083
-  ✓ ror (2 件・0.9 秒)
-      データ提供: ROR（CC0・研究機関候補） https://ror.org/
-      European Organization for Nuclear Research — https://ror.org/01ggx4157
-      Research Infrastructure for Experiments at CERN — https://ror.org/01t0a1151
-```
-
-この回は取得4件のうち3件に根拠テキストがあり、締切脱落はありませんでした。
-機関候補が2件出ても、両者を同じ機関と決める結果ではありません。
-Zenodoも説明のない結果には、ファイルを読んだかのような本文を補いません。
-
-実stdio経路での第1/第2段階の出力（2026-10-06、`large language model`・各2件、題名の行は省略）:
-
-```text
-出典 4 件（datacite, openaire）
-  ✓ datacite (2 件・1.7 秒)
-  ✓ openaire (2 件・1.9 秒)
-      データ提供: OpenAIRE（CC-BY） https://graph.openaire.eu/
-```
-
-この回は取得4件中3件に本文があり、締切脱落・代替切替は発生しませんでした。
-データセット検索も実stdioで2件・1.59秒、本文2件を確認しました。
-第3段階の実stdio検証（同日、`CERN`、各2件）ではZenodoが2.33秒、RORが0.87秒、取得4件中3件に根拠テキストがありました。
-これは第1/第2段階の速度とは異なる問いのスポット計測です。
-第4段階の実stdio検証（2026-10-02）: DOAJ 0.38秒（`transformer attention mechanism`・抄録2件）、
-npm 0.34秒（`json schema validator`・説明2件）、crates.io 0.78秒（`async http client`・説明2件）。
-第6段階の実stdio検証（2026-10-05、各2件）: osv 0.92秒 /
-ietf 0.63秒（`RFC 9110`）/ inspirehep 0.86秒 / oeis 1.29秒 / hfhub 0.28秒。
-第7段階の実stdio検証（2026-10-05、各2件）: hn 0.47〜0.5秒（`rust ownership`）/ swh 1.2秒（`kubernetes`）。
-第8段階の実stdio検証（2026-10-13、各2件）: ia 0.8秒（`FORTRAN manual`・根拠2件）。
-第10段階の実stdio検証（2026-10-28、3件）: openreview 0.28〜0.3秒（`mixture of experts`・抄録3件。暖機後は 0.21 秒）。
-librariesio はキー未設定なら検査・計測せずに外します。脱落したソースは取得が裏で続き、
-同じ問いの次回はキャッシュから返ります。
-**代替APIにも速度のムラがあります。一時点の成功は24時間の安定性の保証ではありません**。
-
-| 症状 | 理由・対処 |
-|---|---|
-| 追加ソースが検索されない | `sources`に明示指定してください。既定6ソースは変えていません |
-| 「ローカルのアクセス間隔制御」 | 同じホストの予算待ちです。DataCiteは0.61秒、OpenAIREは60.1秒、Zenodoは2.01秒、RORは6.1秒、DOAJは0.51秒、npmは1秒、crates.ioは1.01秒、librariesioは1秒間隔。第6段階は osv 0.5秒（エンドポイント単位）、ietf / inspirehep / oeis / hfhub は1秒。第7段階は hn 0.4秒、swh 1秒。第8段階は ia 1秒（`archive.org/advancedsearch` を metadata API と別の予算に分けています）。第10段階は openreview 1秒（エンドポイント単位）、第11段階は mdn / devdocs とも 1秒。**qiita は未認証 60秒 / トークンあり 3.6秒**（公称 60 回/時・1,000 回/時）。待機せずエラーを返すため表示された秒数後に再試行 |
-| OpenAIREを別プロセスでも使う | 間隔制御はプロセス内のみ。同一IPの別MCP/CLIを含め提供元の枠を共有するため、並行実行を避ける。今回のOpenAIRE認証枠の拡張は未実装 |
-| 書誌はあるがgroundedの根拠がない | 抄録無しの追加ソースは本文を生成で補いません。別ソースを明示指定 |
-| arXivの代替が起動しない | `fallback=true`、自然語検索、締切内、障害/遅延という条件を確認 |
-
-動作確認と時間帯別計測:
-
-```bash
-python scripts/probe_knowledge_stdio.py
-python scripts/probe_knowledge_stdio.py --sources datacite --datacite-kind dataset --query graphene
-python scripts/probe_knowledge_stdio.py --sources zenodo ror --query CERN
-python scripts/probe_knowledge_stdio.py --sources doaj --query "machine learning"
-python scripts/probe_knowledge_stdio.py --sources npm --query "json schema validator"
-python scripts/probe_knowledge_stdio.py --sources crates --query "async http client"
-python scripts/probe_knowledge_stdio.py --sources osv --query jinja2
-python scripts/probe_knowledge_stdio.py --sources ietf --query "RFC 9110"
-python scripts/probe_knowledge_stdio.py --sources hn --query "rust ownership"
-python scripts/probe_knowledge_stdio.py --sources swh --query kubernetes
-python scripts/probe_knowledge_stdio.py --sources librariesio --query "json schema"
-python scripts/probe_knowledge_stdio.py --sources ia --query "FORTRAN manual"
-python scripts/probe_knowledge_stdio.py --sources oeis --query Fibonacci
-python scripts/probe_knowledge_stdio.py --sources hfhub --query llama
-python scripts/probe_knowledge_stdio.py --sources openreview --query "mixture of experts"
-python scripts/probe_knowledge_stdio.py --sources mdn --query "fetch API"
-python scripts/probe_knowledge_stdio.py --sources devdocs --query python
-python scripts/probe_knowledge_stdio.py --sources qiita --query "tag:Python"
-python scripts/measure_kb.py --sources zenodo ror
-python scripts/measure_kb.py --sources doaj npm crates
-python scripts/measure_kb.py --sources datacite openaire
-python scripts/measure_kb.py --sources osv ietf inspirehep oeis hfhub
-python scripts/measure_kb.py --sources hn swh librariesio
-python scripts/measure_kb.py --sources ia
-python scripts/measure_kb.py --sources datacite --datacite-kind dataset
-python scripts/measure_kb.py --report
-python scripts/measure_relevance.py
-python scripts/measure_relevance.py --report
-```
-
-`measure_relevance.py` は**関連性**（速さではなく中身）を測ります。固定のクエリ集合 ×「トップ 1 に含まれる
-べき語」で的中を数え、`relevance.jsonl` に追記します。**所要時間の計測では見つからない種類の不具合**
-（実測: ja.wikipedia は 0.6 秒で正常に見えていたが「大規模言語モデル」で無関係な記事を返していた）を
-見つけるためのもので、上流の順位は変わるため**外れても失敗にはしません**。
-
-計測はタイトル・本文を保存せず、時間・成否・件数・本文がある件数・モードだけを追記します。
-既存の時刻別計測も続けられます。OpenAIREを含む別プロセスの連続実行は60秒以上空けてください。
-
-利用条件・仕様: [DataCite](https://support.datacite.org/docs/rest-api) /
-[OpenAIRE](https://graph.openaire.eu/docs/apis/terms) /
-[Zenodo](https://about.zenodo.org/terms/)（非軍事用途のみ・ファイル条件は別） /
-[ROR](https://ror.org/terms/)（IDs/metadataはCC0） /
-[DOAJ](https://doaj.org/terms/)（記事メタデータCC0・レートは全ルート2req/s） /
-[npm](https://www.npmjs.com/policies/open-source-terms)（Public APIsによる複製を明示許可） /
-[crates.io](https://crates.io/policies)（Crawler Policy: 1req/s・識別UA必須） /
-[CiNii Research](https://support.nii.ac.jp/sites/default/files/cinii/webapi-term.pdf)（**利用者自身のappidが必要**・利用目的は学術研究/非営利に限定・appidの貸与譲渡は禁止・2秒間隔に自制。§6.7） /
-[OSV](https://osv.dev/docs/)（OpenSSF OSV スキーマの集約。各脆弱性DBの条件に従う） /
-[IETF Datatracker](https://datatracker.ietf.org/api/)（公開の読み取り専用 API） /
-[INSPIRE-HEP](https://inspirehep.net/)（CC0） /
-[OEIS](https://oeis.org/wiki/The_OEIS_End-User_License_Agreement)（CC BY-SA 4.0・出典表示必須） /
-[Hugging Face](https://huggingface.co/terms-of-service)（モデルごとの条件） /
-[Hacker News Search（Algolia）](https://hn.algolia.com/api)（**帰属表示が必須**・10,000 req/h/IP） /
-[Software Heritage API](https://www.softwareheritage.org/legal/api-terms-of-use/)（ポイントアクセス可・大量抽出不可） /
-[Libraries.io](https://libraries.io/terms)（**利用者自身の無料APIキーが必要**・60 req/min。§6.10） /
-[Internet Archive](https://archive.org/developers/bots.html)（読み取りはキー不要。`robots.txt` の Disallow は `/control/` と `/report/` のみ。AI エージェントを含む自動アクセスに説明的 User-Agent と間隔・429 の尊重を IA が明示。**日本語クエリは不可**。§6.11） /
-[Qiita](https://qiita.com/terms)（記事の著作権は投稿者に帰属。未認証は 60 回/時、`FREEAGENT_QIITA_TOKEN` で 1,000 回/時） /
-[OpenReview](https://openreview.net/legal/terms)（API は data upload / search / download のための公式インターフェース。Works の著作権は著者に残るので、引用はタイトル・抄録・著者・forum URL までとし、PDF は取得しません。レート制限の公表値が無いため 1 req/s に自制。§6.27） /
-[MDN Web Docs](https://developer.mozilla.org/en-US/docs/MDN/Writing_guidelines/Attrib_copyright_license)（Mozilla contributors の CC-BY-SA 2.5。帰属表示が必須・1 req/s に自制） /
-[DevDocs](https://devdocs.io/)（freeCodeCamp による索引。本文は取得せず `metadata_only`。各 docset の原ライセンスに従う・1 req/s に自制） /
-[NVD API](https://nvd.nist.gov/developers/terms-of-use)（米国政府著作物・パブリックドメイン。**帰属表示が必須**「This product uses the NVD API but is not endorsed or certified by the NVD」。無認証 5 req/30s・6 秒 sleep 推奨。§6.42） /
-[Terraform Registry API](https://developer.hashicorp.com/terraform/registry/api-docs)（`/v1/modules/search` は公式文書に明記。**レート公表なし**のため 1 req/s に自制。説明は公開者の自己申告で、各モジュールのライセンスに従う。§6.42） /
-[zbMATH Open API](https://static.zbmath.org/legal/api-terms-and-conditions.html)（**利用規約への同意が前提**（1 年・データは CC BY-SA 4.0・帰属表示と項目ごとの license 遵守）。同意の申告が無ければ HTTP を出さない。「reasonable rate」の定めのみなので 1 req/s に自制。§6.42）。
-
-リンク先全文・パッケージ本体の利用条件はメタデータの条件とは別です。
-
-</details>
-
-### ⏰ 遅いソースは締め切りで区切る
-
-選択したソースを同時に引き、**8 秒以内に間に合った分**を返します。
-遅れたソースは `⏱` / `timed_out` に残します。取得は裏で続き、**成功した結果だけ**が
-同じサーバープロセス内の 30 分キャッシュに入ります。再起動するとキャッシュは消えます。
-2 回目でも、取得が未完了・失敗・条件が違う場合は速くなるとは限りません。
-
-実際の動作確認時の出力（`query="large language model"`、`lang="ja"`、`limit=1`。
-2026-09-30。題名の行を省略）:
-
-```text
-出典 5 件（wikipedia, wikidata, arxiv, crossref, openalex, github）
-  ✓ wikipedia (1 件・0.6 秒)
-  ✓ wikidata (1 件・2.2 秒)
-  ✓ arxiv (1 件・5.9 秒)
-  ✓ crossref (1 件・1.0 秒)
-  × openalex・0.2 秒: HTTP 429: {"error":"Rate limit exceeded","message":"Anonymous search is temporarily rate-l
-  ✓ github (1 件・0.3 秒)
-```
-
-この回は締め切りによる脱落はありませんでした。**6 ソース中 5 ソースが成功**し、OpenAlex は制限で失敗しました。
-Wikipedia は「データモデル」を返したので、取得成功でも問いとの関連性は別途確認が必要です。
+| 当時の一次資料を探す | 「Internet Archive で FORTRAN のマニュアルを探して」 | `ia` |
 
 ## 🤖 自動的に使わせたいとき
 
-**登録しただけでは、自分からは使われません。** 次の 3 つが揃って初めて自発的に使われます。
-この節は、その 3 つを順に確かめる手順です。
+**登録しただけでは、自分からは使われません。** 会話でツール名を指定すれば確実に使えます。
+ツール名を言わない場合でも使われやすくしたいときは、Hermes が毎ターン読む指示ファイル（`SOUL.md`）に判断規則を書きます。
 
-| # | 条件 | 確かめ方 |
-|---|---|---|
-| 1 | ツールが**見えている**（接続できている） | `hermes mcp test freeagent-bind` が 13 ツールを返す |
-| 2 | **毎ターン読まれる場所**に判断規則がある | `SOUL.md` にマーカーブロックがある |
-| 3 | 似たことをする**汎用ツールが邪魔していない** | `apply_proactive.py --check` が「競合 0 件」 |
-
-> 前提として [2. Hermes に登録する](#2-hermes-に登録する) と
-> [4. 接続と実際の応答を確認する](#4-接続と実際の応答を確認する) が済んでいるものとします。
-
-### 手順 0. いまの状態を 1 コマンドで見る
-
-```bash
-python scripts/apply_proactive.py          # 表示のみ（1 バイトも書き換えない）
-```
-
-出力は 2 つに分かれます。
-
-- **【1】判断規則の文面** … 毎ターン注入される場所（`SOUL.md` か memory）に置くもの
-- **【2】適用できる設定** … 競合サーバーの汎用ツール除外と、自サーバーのハーネス目印。適用可否も出ます
-
-適用する前に、照合だけを出す `--check` を使ってください（何も書き換えません）。
-
-### 手順 1. ツールが見えているか確かめる
-
-```bash
-hermes mcp test freeagent-bind
-#   Transport: HTTP → http://127.0.0.1:8790/mcp
-#   ✓ Connected (1093ms)
-#   ✓ Tools discovered: 13
-```
-
-**13 個出ないときは、この 3 つのどれかです。**
-
-| 症状 | 原因 | 対処 |
-|---|---|---|
-| `Tools discovered: 0` | 登録・設定を変えた直後で、Hermes を再起動していない | Hermes を再起動（設定は起動時に読まれます） |
-| 接続が失敗する（HTTP モード） | 常駐サーバーが落ちている | `netstat -ano \| grep :8790` で LISTENING を確認し、起動し直す（[5. 複数クライアントで 1 プロセスを共有する](#5-複数クライアントで-1-プロセスを共有するhttp-モード任意)） |
-| 別プロファイルのセッションで見えない | `mcp_servers` は**プロファイルごと**に別 | そのプロファイルにも登録（`hermes -p <name> config get mcp_servers.freeagent-bind`） |
-
-### 手順 2. 判断規則を置く（毎ターン読まれる場所）
-
-```bash
-# 【1】の文面を、マーカーブロックとして SOUL.md に書く（既存ブロックは最新へ差し替え）
-python scripts/apply_proactive.py --write-snippet "$LOCALAPPDATA/hermes/SOUL.md"
-```
-
-- 書き換わるのは `<!-- freeagent-bind: proactive-usage -->` と
-  `<!-- /freeagent-bind: proactive-usage -->` の**間だけ**です。他の記述は保たれます。
-- **いま使っているプロファイルの `SOUL.md` だけ**に書いてください。別プロファイルは
-  `$LOCALAPPDATA/hermes/profiles/<name>/SOUL.md` で、取り違えると別のエージェントの人格を変えてしまいます。
-- memory に同じ文面を入れても効きますが、**更新と削除が確実**なのは `SOUL.md` の方です
-  （`--remove-snippet` でブロックだけ外せます）。
-
-### 手順 3. 競合する汎用ツールを外す（任意・設定を書き換えます）
-
-`deliberation` のような「近いことができる汎用サーバー」が登録されていると、モデルはそちらを選びがちです。
-`--apply` は**そのサーバーの汎用面だけ**を `tools.exclude` で外し、自サーバーにハーネス目印を付けます。
-
-```bash
-python scripts/apply_proactive.py --check          # まず照合（何も書かない）
-python scripts/apply_proactive.py --apply --yes    # 設定を書き換える
-```
-
-- 変わるのは `mcp_servers.deliberation.tools.exclude`（`ask-*` / `panel` / `consensus*`）と、
-  `mcp_servers.freeagent-bind.headers.x-freeagent-harness` の 2 か所です。
-- 競合サーバーが未登録なら「適用できる設定はありません」と出て、**何も変わりません**（実測: この環境はこれ）。
-- 元に戻すときは `hermes config unset mcp_servers.<name>.tools.exclude` で外せます。
-
-### 手順 4. 効いているか確かめる
-
-1. **Hermes を再起動**する（`SOUL.md` と設定は起動時に読み込まれます）。
-2. **ツール名を言わずに**頼んでみる。例:
-   - 「この設計の弱点を、別のモデルの視点も入れて洗い出して」→ `freeagent_panel` / `freeagent_think`
-   - 「この主張の出典を 3 つ挙げて」→ `freeagent_lookup`
-   - 「この仕様書の未定義を、抜け漏れなく列挙して」→ `freeagent_map`
-3. 数字で見る:
-
-```bash
-python scripts/measure_adoption.py --sessions 20
-```
-
-- 出るのは **必要場面での採用率**と**見逃し**（必要なのに使わなかった場面）。
-- **依頼文の言い回しによる近似判定**です。数字は傾向として読み、完全な判定とは考えないでください。
-- 下限をゲートにするなら `--min-needed-rate 0.5`。ツールを 1 つも呼ばなかったセッションも
-  分母に入れるなら `--include-tool-free` を足します。
-- **推移を残すなら `scripts/adoption_trend.py`**（1 サンプル追記し、前回と同じ率なら何も出力しない）。
-  定期実行（日次）に向く。実測の初回は採用率 10.0%・必要場面 42.9%（30 セッション窓・2026-11-01）。
-  **窓が違う数字を推移として比べない**（同じ窓の連続サンプルだけを見る）。
-
-### 手順 5. うまくいかないとき
-
-| 症状 | 見るところ |
-|---|---|
-| まったく使われない | ① `hermes mcp test` で 13 ツール出るか ② `SOUL.md` にマーカーブロックがあるか ③ `--check` で競合が 0 件か |
-| 簡単な質問でも使って遅い | 規則の「1 問 1 答では使わない」が効いていない。`--write-snippet` で文面を更新して再起動 |
-| 使うが結果が浅い | モデル側の限界。`freeagent_models` で在庫を確認し、`size` を上げる／`refine` を付ける（[🔗 回答を 1 つに統合する](#-回答を-1-つに統合するfreeagent_panel-の-refine)） |
-| 別端末・別プロファイルで使われない | 登録と `SOUL.md` は**環境ごと**に必要（設定は共有されません） |
-
-### 実測と限界
-
-- 過去の実測では、ツール名を含まない依頼 2 件で **2/2** 利用されました。ただし**少数の観測**で、
-  すべての環境での自動利用を保証しません。
-- 判断規則は「いつ使うか」を書いたもので、**使うかどうかの最終判断はモデル**です。
-  確実に使いたい場面では、これまでどおりツール名を指定してください。
-- 測定方法・競合除外の注意点は [docs/proactive-usage.md](docs/proactive-usage.md) にあります。
-
-### やめるとき
-
-```bash
-# 判断規則を外す（マーカーブロックだけ消える）
-python scripts/apply_proactive.py --remove-snippet "$LOCALAPPDATA/hermes/SOUL.md"
-```
-
-サーバー自体の停止は [🛑 停止・再開する](#-停止再開する)（`enabled false`）。
-**キーを消したり接続を壊したりして止めないでください。**
+- 置き場所：`%LOCALAPPDATA%\hermes\SOUL.md`（Windows）または `~/.hermes/SOUL.md`（Linux / macOS）。プロファイルを使っている場合は `profiles/<name>/SOUL.md`。
+- 書くことの例：「設計の検討・比較・調査では `freeagent_think` / `freeagent_panel` / `freeagent_lookup` を優先する。1 問 1 答の事実確認では使わない。」
+- 書き換えたら **Hermes を再起動**します。
+- 判断規則は「いつ使うか」の目安で、使うかどうかの最終判断はモデルです。確実に使いたい場面ではツール名を指定してください。
 
 ## 🤖 KANBAN のワーカーから使うとき
-
-**KANBAN（Hermes のタスクボード）のワーカーにこのサーバーを使わせたい人向けです。**
-普通の会話で使うだけなら読み飛ばしてください。以下の挙動はすべて実測に基づきます。
-
-### 前提: ワーカーが使うプロファイルに登録されていること
 
 ワーカーは**カードの担当プロファイル**として起動し、そのプロファイルの `mcp_servers` だけを見ます。
 メインのプロファイルに登録してあっても、ワーカーのプロファイルに無ければツールは見えません。
 
 ```bash
-# プロファイルごとに登録の有無を確認する
-hermes -p default  config get mcp_servers.freeagent-bind
-hermes -p reviewer config get mcp_servers.freeagent-bind
+hermes -p <ワーカーのプロファイル> mcp test freeagent-bind
 ```
 
-登録の仕方は [2. Hermes に登録する](#2-hermes-に登録する) と同じです。
-`--clone-all` で作ったプロファイルなら、登録内容もそのまま複製されています。
-
-### ワーカーが呼ぶ形（実測）
-
-ワーカーは普通のセッションと同じ 13 ツールを呼べます。実測した最小の例:
-
-```
-freeagent_lookup(query="大規模言語モデル", sources=["wikipedia"], limit=3)
-  → items 3 件 / llm_used=false / 先頭は「大規模言語モデル」(ja.wikipedia)
-
-freeagent_think(thought="…", thought_number=1, total_thoughts=3, card="t_a7558ce8")
-  → session_id=t92171190316844fc45b9293 / 返り値の card が t_a7558ce8 と一致
-```
-
-- **`card` を渡すと思考台帳がカードに紐づきます。** ワーカーは環境変数 `HERMES_KANBAN_TASK` でカード ID を知りますが、
-  **MCP の子プロセスにはその環境変数が渡りません**。サーバー側からカードを引くことはできないので、
-  カード ID は**呼び出し側（ワーカー）が `card` 引数で渡します**。紐づけは
-  `%LOCALAPPDATA%\hermes-freeagent-bind\thoughts.json` の `chains[<session_id>]["card"]` で後から目視でき、
-  メインセッションがワーカーの思考を監査できます。
-- **ワーカーはボードを書き換えられません。** MCP の子プロセスには書き込みフェンスが付き、ボードへの書き込みは拒否されます
-  （読み取りは通ります）。だから「カードを更新する」ツールは作っていません。
-- `freeagent_think` の `view=true` の応答に `steps` はありません。道筋は `ledger.latest`（本文）と
-  `ledger.active_path`（番号の配列）、件数は `ledger.steps_recorded` です。
-
-### 並列ワーカーとプロセスの数（ここが一番効きます）
-
-**1 ワーカー = 1 プロセスではありません。** stdio で登録していると、ワーカーごとに MCP サーバーの子プロセスが 1 つ増えます。
-ロックはプロセス内だけなので、`FREEAGENT_MAX_WORKERS` も合算されません。
-
-> 上流への同時実行数 ≒ プロセス数 × Σ（提供元ごとの枠）= プロセス数 ×（`nous` 6 ＋ 他は 4 …）
-
-**提供元が違えば枠は別々に数えます**（別ホストなので上流の制限も別）。同じ提供元へ集中する分だけが
-枠で直列化されます。`FREEAGENT_MAX_WORKERS`（既定 8）は**並列処理 1 回のワーカー上限**で、
-同時に複数回呼べばスレッドは合算されます。上流への同時数は提供元の枠が決めます。
-
-並列ワーカーを回すなら [5. 複数クライアントで 1 プロセスを共有する（HTTP モード・任意）](#5-複数クライアントで-1-プロセスを共有するhttp-モード任意) に切り替えてください。
-実測では、常駐 HTTP に切り替えた後は**ワーカーを回しても `freeagent_bind` のプロセスは 1 つも増えませんでした**
-（8790 に接続しているのは gateway・`hermes serve`・各ワーカーで、知識キャッシュも共有されます）。
-stdio のままだと並列数だけプロセスが増え、レート予算と台帳のロックが分散します。
-
-### ワーカーに結果を残させるときの注意（実測）
-
-- **`kanban_complete` の `metadata` は完了イベントに載りません。** 検証したい値はワーカーの **summary 本文**に書かせてください。
-- **カード本文に「期待」と「満たさなければ `kanban_block` して実値を書く」を入れておく**と、ワーカーの summary が
-  そのまま検証記録になります（実測で有効）。手順には具体的な引数（`thought_number=1`、`card="<カード ID>"` など）を書きます。
-
-### 期待しないこと
-
-- ワーカーの同時実行を**プロセスをまたいで調停することはありません**。枠（`FREEAGENT_PROVIDER_LIMITS`）は
-  プロセス内のカウンタなので、プロセスを増やすと上流への合計はその分増えます。減らすときは
-  HTTP モードで 1 プロセスに寄せるか、`FREEAGENT_PROVIDER_LIMITS` を下げてください。
-- ワーカーの思考台帳は**メインセッションとは別**です。`card` を渡さないと、後からどのカードの思考か分からなくなります。
-- **stdio でワーカーとメインを併用すると、台帳の書き込みはプロセス間で直列化**されます
-  （ファイルロックを取るため、同じカードへ同時に書くと片方が少し待ちます）。
-  台帳の**読み**は各プロセスが独立なので、更新された内容は次の呼び出しで反映されます。
-  常駐 HTTP（1 プロセス共有）に切り替えていれば待ち時間はありません。
+複数のワーカーが同時に動く環境では、stdio（ワーカーごとに 1 プロセス）より **HTTP モード（1 プロセスを共有）** がおすすめです。
+HTTP に切り替えると、SQLite の状態だけでなく、プロセス内のレート制御も共有されます。
 
 ## 🛑 停止・再開する
 
@@ -1969,307 +507,119 @@ hermes config set mcp_servers.freeagent-bind.enabled false
 hermes config set mcp_servers.freeagent-bind.enabled true
 ```
 
-変更後に Hermes を再起動してください。**停止のためにキーを削除したり、わざと接続を壊したりする必要はありません。**
-無効化するとサーバーは起動されず、ツールも登録されないため、このサーバーから失敗時の助言は返りません。
-別の検索などへ切り替えるかはメイン LLM が判断します。
-
-判断規則も不要になったら、アクティブプロファイルのファイルからこのブロックだけ外せます。
-
-```bash
-python scripts/apply_proactive.py --remove-snippet '<アクティブプロファイルの SOUL.md の絶対パス>'
-```
-
+変更後に Hermes を再起動してください。**停止のためにキーを削除したり、接続を壊したりする必要はありません。**
 保存済みの統計・セッションは無効化だけでは削除しません。
-競合ツールの除外設定も自動では戻りません。`--apply` で除外した場合は、不要になった除外を別途見直してください。
 
 ## 💾 データの保存と外部送信
 
 **「読み取り専用」は外部サイトやリポジトリを書き換えないという意味です。ローカルへの保存はあります。**
 
-- 保存先は `FREEAGENT_STATE_DIR`。Windows の既定は `%LOCALAPPDATA%\hermes-freeagent-bind`。
-  一時領域ではなく、残してよい場所にしてください。
-- 品質統計・クールダウン・認証失敗の記憶・呼び出しメタデータを保存します。
-- **同じ `FREEAGENT_STATE_DIR` を複数のプロセスで共有できます**（v0.25.0・SPEC §6.23）。
-  品質統計・クールダウン・クォータはファイルロックの内側で読み直してから書くので、
-  stdio と常駐 HTTP を併用しても片方の学習が消えません（実測: 2 プロセス × 50 件の観測で
-  旧実装は 100 件中 50 件しか残らなかった）。**別のディレクトリにすると合算されません。**
-- **相談セッションには問いや回答、思考ノートには検討内容が保存されます。**
-  相談の保存期限は既定 1 時間、ノートは 2 時間。期限は取得時の判定で、時刻ぴったりのファイル消去は保証しません。
-- 検索結果のキャッシュはメモリのみ。検索内容を知識データベースとして永続化する機能ではありません。
-- 推論のプロンプトや根拠は選ばれたモデルの提供元へ、検索語は指定した検索サービスへ送ります。
-  **機密・個人情報を渡す前に、提供元の利用条件と保存方針を確認してください。**
-- `freeagent_delegate` はフルツール付き Hermes を別プロセスで起動する例外です。
-  `FREEAGENT_ALLOW_AGENT=1` で許可する前に、作業の副作用を理解してください。
-- `FREEAGENT_DEBUG_LOG` は stdio の送受信を記録する診断用です。問い・回答などが含まれるので、
-  普段は無効のままにし、ログを公開する前に内容を確認してください。
+- 保存先は `FREEAGENT_STATE_DIR`。既定は Windows が `%LOCALAPPDATA%\hermes-freeagent-bind`、Linux / macOS が `$XDG_STATE_HOME/hermes-freeagent-bind`（未設定なら `~/.local/state/hermes-freeagent-bind`）。
+- `state.db`（SQLite・WAL）に、traces（呼び出し記録）・モデル品質統計・クールダウン・クォータ・相談セッション・思考台帳・受付記録を保存します。
+- 同じ `FREEAGENT_STATE_DIR` を複数のプロセスで共有できます（stdio と常駐 HTTP の併用でも同じ SQLite を使います）。
+- 相談セッションには問いや回答、思考台帳には検討内容が保存されます。**自動では消えません**（traces だけは起動時の保守で `FREEAGENT_TRACE_KEEP_DAYS` 既定 30 日より古い行を削除します）。
+- 起動時の保守で `<state>/backups/` に状態 DB のバックアップを日次で作成し、直近 5 世代を残します（`FREEAGENT_BACKUP_KEEP` / `FREEAGENT_BACKUP_INTERVAL_H`）。
+- 推論のプロンプトや根拠は選ばれたモデルの提供元へ、検索語は指定した検索サービスへ送ります。**機密・個人情報を渡す前に、提供元の利用条件と保存方針を確認してください。**
+- `freeagent_delegate` はフルツール付き Hermes を別プロセスで起動する例外です。`FREEAGENT_ALLOW_AGENT=1` で許可する前に、作業の副作用を理解してください。
+
+### 保守（バックアップ・剪定・VACUUM）
+
+起動時（stdio / http とも）に保守が 1 回走ります（`FREEAGENT_MAINTENANCE=0` で無効。失敗してもサーバーは止めません）。
+
+- traces の剪定（`FREEAGENT_TRACE_KEEP_DAYS` 既定 30 日）と、削除した行があるときの VACUUM
+- 日次バックアップ（前回から `FREEAGENT_BACKUP_INTERVAL_H` 既定 24 時間未満ならスキップ、`FREEAGENT_BACKUP_KEEP` 既定 5 世代）
+
+手動・スケジュール実行:
+
+```bash
+PYTHONPATH=src python -m freeagent maintain [--backup] [--vacuum] [--prune-days N] [--keep-last N] [--json]
+```
 
 ## ⚙ 環境変数
 
-<details>
-<summary>上級者向け：環境変数の全一覧を開く</summary>
-
-**通常は既定のままで使えます。** 変えるのは、各プロバイダのキーと `FREEAGENT_STATE_DIR`
-（置き場を移したいとき）くらいです。
-
-公平スケジューラは `FREEAGENT_FAIR_SCHEDULER=1` をサーバー起動時に指定する実験的な任意機能です。`ask_many`・`ask_map`・`freeagent_map` の並列 LLM ジョブを、最初の指定先ごとに分けて要求単位で順番回しします。提供元ごとにワーカーを必要に応じて作るため、`FREEAGENT_FAIR_WORKERS` は**提供元ごとの上限**です。作成されたワーカーはアイドル時もプロセス終了まで残ります。上流の同時送信は別の提供元ゲートが制御します。フォールバック先は最初の指定先と異なることがあり、その場合の枠待ちは完全には分離されません。実行中の処理は中断されず、大きな要求の完了は遅くなる場合があります。重複合流の待機者が共有枠を占有するのを避けるため、重複候補を含む要求は従来の専用プールへ退避します。提供元を明示しないモデル名や未知の接頭辞を含む要求も、カタログ検索を前倒ししないよう従来方式へ退避します。知識検索なども対象外のため、**スレッド数や上流への送信数のプロセス全体上限ではありません**。共有キューが満杯なら要求全体をエラーで返します。
-
-実験的機能です。現時点の実 provider A/B はモデル・提供元ごとに結果が異なる小標本で、一般的な性能改善を示すものではありません。既定は 0 のままです（詳細は [SPEC.md](SPEC.md)）。
-
-キャンセル通知は stdio では同じプロセス、HTTP では同じセッション内の要求に適用します。セッションなし HTTP ではクライアントを識別できないため、別 POST のキャンセル通知では要求を取り消しません。処理中のスレッドは強制終了できません。
+**通常は既定のままで使えます。** 変えるのは、各プロバイダのキーと `FREEAGENT_STATE_DIR`（置き場を移したいとき）くらいです。
 
 | 変数 | 既定 | 意味 |
 |---|---|---|
-| `FREEAGENT_STATE_DIR` | Windows: `%LOCALAPPDATA%\hermes-freeagent-bind`<br>Linux / macOS: `$XDG_STATE_HOME/hermes-freeagent-bind`（既定 `~/.local/state/hermes-freeagent-bind`） | 蓄積ストア（統計・クールダウン・相談セッション）。**一時領域に置かない** |
-| `FREEAGENT_DEFAULT_MODEL` | 空（自動選抜） | 既定モデル（`provider/model`） |
-| `FREEAGENT_GONE_TTL_H` | 24 | 直近 404/410（廃止）を既定選抜から外す時間（時間）。過ぎたら再確認に戻す |
-| `FREEAGENT_MODEL_EXCLUDE` | 空 | 自動選抜・フォールバック・統合役から常に外すモデル（カンマ区切り。例: `nous/poolside/laguna-xs-2.1:free`。`:free` 無しの基底名でも一致） |
-| `FREEAGENT_MAX_WORKERS` | 8 | 並列処理 1 回のワーカー上限（1〜32）。プロセス全体の上限ではない。**429 の抑止は提供元の枠が担う** |
-| `FREEAGENT_FAIR_SCHEDULER` | 0 | `1` で LLM の並列呼び出しを要求単位で順番回しする共有スケジューラを試用。既定では従来方式。**厳密なプロセス全体の上限ではない**（上記） |
-| `FREEAGENT_FAIR_WORKERS` | `FREEAGENT_MAX_WORKERS` | 指定先の提供元ごとの共有ワーカー数（1〜32）。複数提供元では合算される |
-| `FREEAGENT_FAIR_MAX_PENDING` | 1024 | 共有スケジューラの未開始ジョブ数の上限（1〜10000）。上限を超える要求は実行せずエラーを返す |
-| `FREEAGENT_CALL_BUDGET` | 240 | **ツール呼び出し 1 回の壁時計予算**（秒・0 で無制限）。並列実行だけでなく、同じ呼び出しの中の後段（`panel` の `refine`・`map` の `reduce`・深い討論の 2 ラウンド目）も**残り時間を共有**します（v0.23.1）。MCP クライアントの待ち（実測 300 秒）より短くしておく——300 秒で切られると**取れていた結果も失われる**。打ち切った分は `dropped: true` の脱落として返り、まだ走っていない呼び出しは取り消す |
-| `FREEAGENT_PROGRESS` | 1 | **進捗通知（`notifications/progress`）を送るか**（0 で無効）。クライアントが要求に `_meta.progressToken` を付けたときだけ送ります（仕様どおり。付けてこなければ 1 件も送りません）。送り先は transport ごと——stdio は stdout の 1 行、HTTP はセッションの SSE 待ち行列 |
-| `FREEAGENT_COALESCE` | 1 | **同一実行内の重複合流**（0 で無効）。1 回のツール呼び出しの中で `(モデル, プロンプト, system, max_tokens, temperature, kind)` が**完全に一致**した呼び出しは 1 本だけ上流へ流し、結果を配ります（行は全件返り、配った側に `coalesced: true` が付きます） |
-| `FREEAGENT_COALESCE_WAIT` | 240（= `FREEAGENT_CALL_BUDGET`） | 合流を待つ上限（秒）。超えたら**待たずに自分で取りに行きます**（固まらない側を選ぶ） |
-| `FREEAGENT_MAX_SUB_MODELS` | 8 | `size` の上限（1 呼び出しで参加させるモデル数・1〜32） |
-| `FREEAGENT_MAX_MODELS_PER_CALL` | 16 | `models` 配列・`models: ["all"]` の展開上限（1〜40） |
-| `FREEAGENT_PROVIDER_LIMIT` | 4 | 提供元ごとの同時実行枠の既定（実測済みの `nous` は 6） |
-| `FREEAGENT_PROVIDER_LIMITS` | 空 | 提供元別の枠を明示（例: `openrouter=2,huggingface=1`）。未知の名前は無視 |
-| `FREEAGENT_GATE_WAIT_S` | 20 | 枠が空くのを待つ上限（秒・1〜120）。過ぎたら**脱落として返す** |
-| `FREEAGENT_GATE_RESTORE_AFTER` | 3 | 連続成功がこの回数に達したら枠を 1 本戻す |
-| `FREEAGENT_QUOTA_LIMITS` | 空 | 提供元の上限を**宣言**する（例: `openrouter:rpd=1000+nous:rpm=60`。単位は `rpm` / `rpd` / `tpm` / `tpd`）。宣言した提供元だけ使用量を記録し、超える前に止める |
-| `FREEAGENT_QUOTA` | 1 | クォータ窓を有効にする（`0` で宣言を無視・何も記録しない） |
-| `FREEAGENT_MAX_CALLS_PER_RUN` | 40 | fanout の組合せ上限（map 全体の制限ではありません） |
-| `FREEAGENT_MAX_PROMPTS_PER_CALL` | 16 | fanout の `prompts` の上限（1〜64）。超過分は実行せず、件数を `prompts_dropped` に返す |
-| `FREEAGENT_MAX_MAP_ITEMS` | 64 | map の `items` の上限（1〜256）。超過分は実行せず、件数を `items_dropped` に返す |
-| `FREEAGENT_KB_DEADLINE` | 8 | 知識取得全体の締め切り（秒・1〜120）。遅れたソースは `⏱` で脱落表示 |
-| `FREEAGENT_KB_LATENCY_PATH` | `kb_latency.jsonl` | `measure_kb.py` の記録先 |
-| `FREEAGENT_RELEVANCE_PATH` | `relevance.jsonl` | `measure_relevance.py` の記録先 |
-| `FREEAGENT_HARNESS` | 空 | 起動元の目印。Hermes から使うなら `hermes`（[Hermes 以外で使うとき](#-hermes-以外で使うとき)） |
-| `FREEAGENT_HARNESS_WARN` | 1 | `0` で Hermes 以外のときの警告を止める（判定結果は `structuredContent.harness` に残る） |
-| `FREEAGENT_RANK` | 1 | 品質統計による並べ替えを使う |
-| `FREEAGENT_SELECT_STRATEGY` | `quality` | 自動選抜の**並べ方**（`quality` / `catalog` / `least_busy`）。プロバイダ巡回の多様性は全 strategy 共通。`least_busy` は提供元の実行中本数が少ない順 |
-| `FREEAGENT_RANK_LATENCY` / `FREEAGENT_RANK_LATENCY_FULL_S` | 0 / 20.0 | **既定 off**（0 で従来どおり）。0〜1 の重みを入れると、平均所要が `FULL_S` 秒に達したモデルの品質点からその重みぶんを引く（比例・頭打ちあり）。**実測では改善しなかった**（off 24/24・5.38 秒/件 対 on 22/24・6.75 秒/件・n=24）ので既定 off のままを推奨（SPEC §6.25） |
-| `FREEAGENT_RANK_BUDGET` | 0 | `1` で**`max_tokens` を超えて返すモデル**を選抜から降格する（観測のうち超過した割合を品質点から引く・上限 0.20・2 件未満は効かせない）。比較するのは**実効の予算**（空応答リトライで引き上げた後の値）で、traces 2,288 行では超過 **0 件**だった（実験時の「64 指定で 931 字」はサーバー自身の引き上げが原因）。**既定 off で従来と同一の並び** |
-| `FREEAGENT_RANK_KIND_BIAS` | 0 | `1` で**種別（kind）ごとの品質バイアス**を自動選抜に入れる（同じ kind の空応答・ハード失敗率を選抜順位から引く。他 kind の成績は参照しない）。実測では失敗の大半が空応答で、短答の kind で好成績の思考モデルが長答の kind でも選ばれ続けていた。**既定 off で従来と同一の並び** |
-| `FREEAGENT_REFINE_BAND` | 0.05 | `panel(refine)` の**統合役**を、品質点が先頭からこの差以内の帯の中で**最も速い**モデルにする（0 で品質順の先頭に戻る）。refine 段は panel の壁の 35〜63% を占めるので効く（SPEC §6.26） |
-| `FREEAGENT_ROUTING` | `off` | `auto` で**タスク分類カスケード**（light / long / reason の層で並べ方を変える）。off は従来と同一 |
-| `FREEAGENT_SOURCE_ROUTING` | `off` | `auto` で `sources` 省略時に問いから知識ソースを決定論で自動選定（`sources=["auto"]` なら env が `off` でも都度有効）。off の既定は従来 6 ソース |
-| `FREEAGENT_ROUTING_TIER` | 空 | 測定用に層を強制（`light` / `long` / `reason`）。`measure_quality.py` と組み合わせて A/B する |
-| `FREEAGENT_ROUTING_LONG_CHARS` | 6000 | この文字数以上の入力を `long` 層とみなす（200〜200000） |
-| `FREEAGENT_ROUTING_LIGHT_MAX_TOKENS` | 400 | `map` / `ask` でこの `max_tokens` 以下なら `light` 層（16〜4000） |
-| `FREEAGENT_ROUTING_LIGHT_MIN_QUALITY` | 0.5 | `light` 層で先頭に置く最低品質（これを割ったモデルは速くても後ろ） |
-| `FREEAGENT_PROVIDER_ORDER` | `nous,openrouter,nvidia,groq,cloudflare,gemini,vercel,ollama,zai,mistral,modelscope,cerebras,sambanova,novita,siliconflow,longcat,opencode`（`huggingface` は既定 off・明示すれば載る） | 一覧に出すプロバイダと優先順。**末尾の 6 社は v0.12.0 の追加分**（オプション）。確認変数が無い間は通信しない |
-| `FREEAGENT_AUTH_TTL` | 900 | 認証失敗を覚えて自動選抜から外す時間（秒） |
-| `FREEAGENT_CREDIT_TTL` | 900 | クレジット枯渇（402）を**プロバイダ単位**で覚えて自動選抜・フォールバックから外す時間（秒）。通れば即解除 |
-| `FREEAGENT_HF_CREDITS` | 空 | HF を「PRO 月次クレジット枠」として在庫に載せる申告（実測では Free の在庫 0 件・全件 402 のため既定 off。`/api/whoami-v2` が `isPro=false` かつ `canPay=false` なら申告しても載せない） |
-| `FREEAGENT_HF_WHOAMI_TTL` | 900 | `/api/whoami-v2`（PRO・支払い手段の確認）のキャッシュ秒数 |
-| `FREEAGENT_HF_WHOAMI_URL` | `https://huggingface.co/api/whoami-v2` | Hugging Face のアカウント状態確認エンドポイント（テスト・プロキシ差し替え用） |
-| `FREEAGENT_PROBE_TIMEOUT` | 25.0 | 生存確認 1 件の読み取りタイムアウト（秒） |
-| `FREEAGENT_PROBE_WORKERS` | 8 | 生存確認の並列度（1〜8） |
-| `FREEAGENT_SESSIONS` | 1 | 相談セッションを永続化する |
-| `FREEAGENT_SESSION_TTL` | 3600 | 相談セッションの寿命（秒） |
-| `FREEAGENT_THOUGHTS` | 1 | 思考台帳（`freeagent_think`）を永続化する |
-| `FREEAGENT_THOUGHT_TTL` / `_MAX` | 7200 / 32 | 台帳の寿命（秒）・保持する台帳の数 |
-| `FREEAGENT_THOUGHT_MAX_STEPS` | 24 | 1 台帳あたりの思考数上限（超過は黙って捨てずエラー） |
-| `FREEAGENT_THOUGHT_CHARS` | 2000 | 1 思考あたりに保存する文字数（超過は切り詰め） |
-| `FREEAGENT_ALLOW_AGENT` | 0 | `freeagent_delegate`（Hermes 本体の起動）を許可 |
-| `FREEAGENT_ARXIV_INTERVAL` | 3.0 | arXiv の最小呼び出し間隔（秒） |
-| `FREEAGENT_CINII_APPID` | 空 | CiNii Research のアプリケーションID（**利用者自身が取得**）。未設定なら cinii は HTTP を出さず案内を返す（SPEC §6.7） |
-| `FREEAGENT_EVIDENCE_ITEM_CHARS` / `FREEAGENT_EVIDENCE_TOTAL_CHARS` | 360 / 3200 | 根拠本文をサブLLMへ注入する 1 件あたり・全体の上限（0 で本文を入れない） |
-| `FREEAGENT_EMPTY_TOKEN_FLOOR` / `FREEAGENT_EMPTY_TOKEN_CAP` | 512 / 2048 | 空応答時の予算引き上げ幅（**引き上げ再試行は `finish_reason=length`（思考枯渇）か不明のときだけ**行う。stop 等で空だった場合は再試行せず次の候補へ回す） |
-| `FREEAGENT_USER_AGENT` | `hermes-freeagent-bind/0.1 (+…/hermes-freeagent-bind)` | 知識 API に名乗る UA（連絡先入りが望ましい。crates.io は識別可能な UA が必須） |
-| `FREEAGENT_CONNECT_TIMEOUT` / `FREEAGENT_READ_TIMEOUT` | 10.0 / 180.0 | 外部 HTTP の (connect, read) タイムアウト（秒） |
-| `FREEAGENT_KB_TTL` / `FREEAGENT_KB_TIMEOUT` | 1800.0 / 20.0 | 知識取得のキャッシュ TTL・読み取りタイムアウト（秒） |
-| `FREEAGENT_KB_KEEPALIVE` / `FREEAGENT_KB_POOL_MAX` / `FREEAGENT_KB_POOL_IDLE` | 1 / 2 / 120.0 | **接続を使い回す**（§5.2.1）。v0.24.0 から対象は wikidata だけでなく **Wikipedia / Crossref / OpenAlex / Hacker News** も含みます（許可ホストは `_KA_TRUSTED_HOSTS`。リダイレクトを追わない経路なので 301 を返さないホストだけ）。`FREEAGENT_KB_KEEPALIVE=0` または `FREEAGENT_KB_POOL_MAX=0` で無効化（共用経路へ委譲）。プールは origin ごとに最大 `POOL_MAX` 本・空きは `POOL_IDLE` 秒で捨てる（プロキシ環境では常に無効） |
-| `FREEAGENT_KB_429_RETRIES` / `FREEAGENT_KB_429_MAX_WAIT` | 2 / 2.0 | 429 の再試行回数と `Retry-After` を尊重して待つ上限（秒）。crossref の 429 は共有プールのTransientな拒否で、**再試行で必ず通る**（実測） |
-| `FREEAGENT_KB_RATE_WAIT_MAX` / `FREEAGENT_KB_RATE_WAIT_MARGIN` | 8.0（= `KB_DEADLINE`）/ 1.0 | ホスト予算の待ちを許す上限（秒）と、応答時間が残るよう確保する余白。待ちが上限を超えるときは待たずに 429 を返す |
-| `FREEAGENT_CATALOG_DEADLINE` | 10.0 | モデル一覧を**並列に投げて打ち切る**までの締め切り（秒・1 以上）。間に合わなかったプロバイダは前回の成功値で埋める（SPEC §4.4） |
-| `FREEAGENT_CATALOG_CACHE` | 1 | `0` でモデル一覧のプロセス間キャッシュ（`model_catalog.json`）を無効化する |
-| `FREEAGENT_KB_INFLIGHT_WAIT_MAX` | 8.0（= `KB_DEADLINE`） | 同一キーの取得を待つ上限（秒）。超えたら待たずに自分で取得する（利用者を待たせない） |
-| `FREEAGENT_CROSSREF_INTERVAL` | 0.1 | Crossref のローカル最小間隔（秒）。429 は間隔ではなく**再試行**で対処する（実測: 間隔では直らない） |
-| `FREEAGENT_KB_HEDGE_DELAY` / `FREEAGENT_KB_HEDGE_MIN_REMAINING` | 2.0 / 0.05 | 代替取得（arXiv→DataCite）を始めるまでの待ちと、締め切り直前に始めないための下限（秒） |
-| `FREEAGENT_SESSION_MAX` | 32 | 相談セッションの保持数上限 |
-| `FREEAGENT_STATS_HALFLIFE_DAYS` | 14.0 | 品質統計の減衰半減期（日） |
-| `FREEAGENT_TRACE_MAX_BYTES` | 5000000 | トレースファイルの最大サイズ（バイト） |
-| `FREEAGENT_ADMIT_MAX_BYTES` | 5000000 | 受付ログ（`admission.jsonl`）の最大サイズ（バイト）。超過で `.1` へ退避（traces と同じ型） |
-| `FREEAGENT_DIAG_MAX_LINES` | 20000 | `freeagent_diagnose` が読むトレースの行数上限（末尾から。絞った件数は `notes` に出ます） |
-| `FREEAGENT_DIAG_PROD_MIN` | 10 | `freeagent_diagnose` で本番チャネル（`tool`）だけで `advice` を決めるための最小件数 |
-| `FREEAGENT_TRACE` / `FREEAGENT_STATS` / `FREEAGENT_COOLDOWN` | 1 | トレース・品質統計・クールダウンの記録 |
-| `FREEAGENT_DEBUG_LOG` | 空 | 指定パスへ stdio の送受信を JSONL（`{"ts","kind","payload"}`）で 1 行ずつ追記（クライアント互換の切り分け用） |
-| `FREEAGENT_CONTENT_FORMAT` | `plain` | `markdown`（または `md`）で高密度ツール（`models` / `panel` / `consult` / `diagnose`）の `content` を Markdown 見出し・表で出力（v0.55.0） |
-| `FREEAGENT_REDACT_SECRETS` | 1 | 上流へ送る前に既知の形の秘密（`sk-` / `ghp_` / `AKIA` / Bearer / JWT / 秘密鍵）を伏せる（0 で無効）。件数は返り値の `redactions` に出る（v0.35.0） |
-| `FREEAGENT_HERMES_BIN` | `hermes`（`which` で探索） | `freeagent_delegate` に使う実行ファイル |
-| `FREEAGENT_TRANSPORT` | `stdio` | `http` で HTTP モード（1 プロセス共有）。`--transport` が優先 |
-| `FREEAGENT_HTTP_HOST` / `FREEAGENT_HTTP_PORT` | `127.0.0.1` / `8765` | HTTP の待受（`--host` / `--port` が優先） |
-| `FREEAGENT_HTTP_PATH` | `/mcp` | HTTP のパス（`--path` が優先） |
-| `FREEAGENT_HTTP_TOKEN` | 空 | 設定したときだけ認証を要求（`Authorization: Bearer` か `x-freeagent-token`） |
-| `FREEAGENT_HTTP_SESSION_TTL` | 1800 | HTTP セッションの寿命（秒）。失効後は 404 になり、クライアントは initialize からやり直す |
-| `FREEAGENT_HTTP_KEEPALIVE` | 15.0 | SSE のキープアライブ間隔（秒） |
-| `FREEAGENT_HTTP_MAX_BODY` | 4194304 | POST 本文の上限（バイト。超えると 413） |
-| `FREEAGENT_HTTP_MAX_SESSIONS` | 64 | 同時セッション数の上限（超えたら古い順に落とす） |
-
-**推論バックエンド（サブ LLM）のキー**
-
-| 変数 | 既定 | 意味 |
-|---|---|---|
-| `OPENROUTER_API_KEY` | 空 | OpenRouter の推論。無料 `:free` SKU でも必須（一覧は未認証でも取れる） |
-| `NVIDIA_API_KEY` | 空 | NVIDIA NIM の推論（一覧は未認証でも取れる。生存確認が必須） |
-| `HF_TOKEN`（別名 `HUGGINGFACE_API_KEY` / `HUGGINGFACEHUB_API_TOKEN`） | 空 | Hugging Face の推論。**Inference Providers 権限**が必要 |
-| `GROQ_API_KEY` | 空 | Groqの推論。Freeモデルallowlistは3 IDに固定。`FREEAGENT_GROQ_FREE_TIER=1`でFree tierを明示確認 |
-| `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` | 空 | Workers AIの推論とモデル検索。Workers AI Read権限が必要。Free plan確認は`FREEAGENT_CLOUDFLARE_FREE_PLAN=1` |
-| `GEMINI_API_KEY`（別名 `GOOGLE_API_KEY`） | 空 | Gemini Developer API。Free対象の2モデルのみ。Free tier確認とデータ利用同意を個別に設定 |
-| `AI_GATEWAY_API_KEY` | 空 | Vercel AI Gatewayの推論。Free Tier対象の15モデルのみ許可。Free tier確認は`FREEAGENT_VERCEL_FREE_TIER=1` |
-| `OLLAMA_API_KEY` | 空 | Ollama Cloudの推論。無料対象は非公開のため`probe`で確認。Free plan確認は`FREEAGENT_OLLAMA_FREE_PLAN=1` |
-| `GLM_API_KEY`（別名 `ZAI_API_KEY` / `ZHIPUAI_API_KEY`） | 空 | Z.ai（GLM）の推論。Freeは`glm-4.7-flash` / `glm-4.5-flash` / `glm-4.6v-flash`の3 IDのみ。Free tier確認は`FREEAGENT_ZAI_FREE_TIER=1` |
-| `MISTRAL_API_KEY` | 空 | Mistral La Plateformeの推論。Experiment planの確認は`FREEAGENT_MISTRAL_FREE_PLAN=1`。対象モデルは`probe`で確認 |
-| `MODELSCOPE_API_KEY`（別名 `MODELSCOPE_API_TOKEN`） | 空 | ModelScope API-Inferenceの推論。無料枠の確認は`FREEAGENT_MODELSCOPE_FREE_PLAN=1`。対象モデルは`probe`で確認 |
-| `CEREBRAS_API_KEY` | 空 | Cerebras Inferenceの推論。Free trial（$5・カード登録・30日）の確認は`FREEAGENT_CEREBRAS_FREE_TRIAL=1`。クレジット失効後は従量課金 |
-| `SAMBANOVA_API_KEY` | 空 | SambaNova Cloudの推論。支払い方法を登録していないアカウント（Free tier・20 RPM/20 RPD）の確認は`FREEAGENT_SAMBANOVA_FREE_TIER=1` |
-| `NOVITA_API_KEY` | 空 | Novita AIの推論。新規アカウントの無料クレジットの確認は`FREEAGENT_NOVITA_FREE_CREDITS=1`。使い切ると課金 |
-| `SILICONFLOW_API_KEY` | 空 | SiliconFlowの推論。無料モデルの確認は`FREEAGENT_SILICONFLOW_FREE_TIER=1`。対象モデルは`probe`で確認 |
-| `LONGCAT_API_KEY` | 空 | LongCat（Meituan）の推論。公開ベータの無料枠（公称50万トークン/日）の確認は`FREEAGENT_LONGCAT_FREE_PLAN=1` |
-| `OPENCODE_ZEN_API_KEY`（別名 `OPENCODE_GO_API_KEY`） | 空 | opencode Zenの推論。`-free` 接尾辞の8モデルだけを許可リストで許可。確認は`FREEAGENT_OPENCODE_FREE_TIER=1` |
-| `FREEAGENT_GROQ_FREE_TIER` | 未設定（無効） | GroqアカウントがFree tierであることを明示確認。Developer tierは従量課金 |
-| `FREEAGENT_CLOUDFLARE_FREE_PLAN` | 未設定（無効） | Workers Free planであることを明示確認。Workers Paidでは日次割当超過分が課金される |
-| `FREEAGENT_GEMINI_FREE_TIER` | 未設定（無効） | GeminiプロジェクトのFree/unpaid tierを明示確認 |
-| `FREEAGENT_GEMINI_UNPAID_DATA_ACK` | 未設定（無効） | Gemini Free tierの入力・出力がGoogleの製品改善や人手レビューに使われる可能性を理解した確認 |
-| `FREEAGENT_VERCEL_FREE_TIER` | 未設定（無効） | Vercel AI GatewayがFree tier（クレジット未購入）であることを明示確認。クレジット購入でpaid tierに移る |
-| `FREEAGENT_OLLAMA_FREE_PLAN` | 未設定（無効） | Ollama CloudがFree planであることを明示確認。クレジット購入で全モデルが課金対象になる |
-| `FREEAGENT_ZAI_FREE_TIER` | 未設定（無効） | Z.aiがFree tierであることを明示確認。有料モデルは残高が無いと429を返す |
-| `FREEAGENT_MISTRAL_FREE_PLAN` | 未設定（無効） | MistralのExperiment plan（無料枠）であることを明示確認 |
-| `FREEAGENT_MODELSCOPE_FREE_PLAN` | 未設定（無効） | ModelScopeの無料枠であることを明示確認 |
-| `FREEAGENT_CEREBRAS_FREE_TRIAL` | 未設定（無効） | CerebrasのFree trial（$5クレジット）を使っていることを明示確認。切れると従量課金 |
-| `FREEAGENT_SAMBANOVA_FREE_TIER` | 未設定（無効） | SambaNovaのFree tier（支払い方法を登録していない）ことを明示確認。カード登録したら外す |
-| `FREEAGENT_NOVITA_FREE_CREDITS` | 未設定（無効） | Novitaの無料クレジットを使っていることを明示確認。使い切ると課金 |
-| `FREEAGENT_SILICONFLOW_FREE_TIER` | 未設定（無効） | SiliconFlowの無料モデルを使っていることを明示確認 |
-| `FREEAGENT_LONGCAT_FREE_PLAN` | 未設定（無効） | LongCatの公開ベータ無料枠であることを明示確認 |
-| `FREEAGENT_OPENCODE_FREE_TIER` | 未設定（無効） | opencode Zenの`-free`モデルを使っていることを明示確認（キーの権利が無いと403） |
-| `FREEAGENT_API_KEY` | `proxy-attaches-real-credentials` | `nous` プロキシ用のダミー（実資格情報はプロキシが付与） |
-
-**知識検索（検索ソース）のキー・連絡先**
-
-| 変数 | 既定 | 意味 |
-|---|---|---|
-| `OPENALEX_API_KEY` | 空 | OpenAlex の検索。無いと匿名検索が停止されうる |
-| `GITHUB_TOKEN` / `GH_TOKEN` | 空 | GitHub のレート制限緩和（コード検索は必須） |
-| `FREEAGENT_MAILTO` | 空 | Crossref / OpenAlex / DataCite の polite pool 用メールアドレス（キーではない） |
-| `FREEAGENT_LIBRARIESIO_KEY` | 空 | Libraries.io の検索。利用者自身の API キーが必須 |
-| `FREEAGENT_QIITA_TOKEN` | 空 | Qiita の検索枠を 60 回/時 → 1,000 回/時に上げる（任意） |
-| `FREEAGENT_OPENREVIEW_INTERVAL` | 1.0 | OpenReview の最小呼び出し間隔（秒）。公表レートが無いので既定 1 req/s に自制する |
-| `FREEAGENT_NVD_API_KEY` | 空 | NVD の検索枠を 5 req/30s → 50 req/30s に上げる（任意。ヘッダ `apiKey`） |
-| `FREEAGENT_NVD_INTERVAL` | 6.0（キーあり 0.6） | NVD の最小呼び出し間隔（秒） |
-| `FREEAGENT_TERRAFORM_INTERVAL` | 1.0 | Terraform Registry の最小呼び出し間隔（秒。公表レートが無いので自制） |
-| `FREEAGENT_ZBMATH_INTERVAL` | 1.0 | zbMATH の最小呼び出し間隔（秒） |
-| `FREEAGENT_ZBMATH_ACK` | 未設定（無効） | zbMATH の利用規約への同意の申告。未設定なら HTTP を出さず案内を返す |
-
-**接続先の上書き（通常は触らない）**
-
-| 変数 | 既定 | 意味 |
-|---|---|---|
-| `FREEAGENT_BASE_URL` | `http://127.0.0.1:8645/v1` | `nous` の接続先 |
-| `FREEAGENT_OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenRouter の接続先 |
-| `FREEAGENT_NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | NVIDIA NIM の接続先 |
-| `FREEAGENT_HF_BASE_URL` | `https://router.huggingface.co/v1` | HF Inference Providers の接続先 |
-| `FREEAGENT_GROQ_BASE_URL` | `https://api.groq.com/openai/v1` | Groqの接続先（通常は変更不要） |
-| `FREEAGENT_GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta/openai` | Gemini APIのOpenAI互換接続先（Beta） |
-| `FREEAGENT_VERCEL_BASE_URL` | `https://ai-gateway.vercel.sh/v1` | Vercel AI GatewayのOpenAI互換接続先 |
-| `FREEAGENT_OLLAMA_BASE_URL` | `https://ollama.com/v1` | Ollama CloudのOpenAI互換接続先 |
-| `FREEAGENT_ZAI_BASE_URL` | `https://api.z.ai/api/paas/v4` | Z.aiのOpenAI互換接続先 |
-| `FREEAGENT_MISTRAL_BASE_URL` | `https://api.mistral.ai/v1` | Mistral La Plateformeの接続先 |
-| `FREEAGENT_MODELSCOPE_BASE_URL` | `https://api-inference.modelscope.cn/v1` | ModelScope API-Inferenceの接続先 |
-| `FREEAGENT_CEREBRAS_BASE_URL` | `https://api.cerebras.ai/v1` | Cerebras Inference の接続先 |
-| `FREEAGENT_SAMBANOVA_BASE_URL` | `https://api.sambanova.ai/v1` | SambaNova Cloud の接続先 |
-| `FREEAGENT_NOVITA_BASE_URL` | `https://api.novita.ai/v3/openai` | Novita AI の接続先（`/v3/openai` を含む） |
-| `FREEAGENT_SILICONFLOW_BASE_URL` | `https://api.siliconflow.com/v1` | SiliconFlow の接続先（中国版は `api.siliconflow.cn`） |
-| `FREEAGENT_LONGCAT_BASE_URL` | `https://api.longcat.chat/openai/v1` | LongCat（Meituan）の接続先 |
-| `FREEAGENT_OPENCODE_BASE_URL` | `https://opencode.ai/zen/v1` | opencode Zen の接続先 |
-
-**蓄積ストアのパス上書き**（既定は `FREEAGENT_STATE_DIR` 配下。**作業状態・統計が消えない場所**に置く）
-
-| 変数 | 既定のファイル名 |
-|---|---|
-| `FREEAGENT_COOLDOWN_PATH` | `cooldowns.json`（404/410 は 1 時間、429 は `Retry-After`） |
-| `FREEAGENT_AUTH_PATH` | `provider_auth.json`（プロバイダ単位の認証失敗・`FREEAGENT_AUTH_TTL` 秒） |
-| `FREEAGENT_CREDIT_PATH` | `provider_credit.json`（プロバイダ単位のクレジット枯渇・`FREEAGENT_CREDIT_TTL` 秒） |
-| `FREEAGENT_STATS_PATH` | `model_stats.json`（品質統計） |
-| `FREEAGENT_TRACE_PATH` | `traces.jsonl`（トレース） |
-| `FREEAGENT_SESSIONS_PATH` | `sessions.json`（相談セッション） |
-| `FREEAGENT_THOUGHTS_PATH` | `thoughts.json`（思考台帳・TTL と上限つき。**知識は蓄積しない**） |
-| `FREEAGENT_QUOTA_PATH` | `quota.json`（宣言した提供元の RPM/RPD/TPM/TPD 使用量） |
-
-`model_catalog.json`（**モデル一覧のプロセス間キャッシュ**・SPEC §4.4）、`confidence_calibration.json`（`consult(debate_depth=deep)` の確信度帯ごとの立場変更率・SPEC §6.52）、`admit_policy.json` / `admission.jsonl`（`freeagent_admit` の受付ポリシーと認可記録・SPEC §6.32）は `FREEAGENT_STATE_DIR` 直下に固定で、パスを上書きする変数はありません（一覧キャッシュは `FREEAGENT_CATALOG_CACHE=0` で無効化）。
-
----
-
-</details>
+| `FREEAGENT_STATE_DIR` | OS 標準（上記） | SQLite の置き場所。一時領域に置かない |
+| `FREEAGENT_CALL_BUDGET` | 240 | 1 ツール呼び出しの壁時計予算（秒・0 で無制限） |
+| `FREEAGENT_MAX_WORKERS` | 8 | 並列ワーカー上限 |
+| `FREEAGENT_KB_DEADLINE` | 8 | 知識検索全体の締め切り（秒） |
+| `FREEAGENT_HTTP_TIMEOUT` | 60 | 1 HTTP 要求の上限（秒） |
+| `FREEAGENT_HTTP_CONNECT_TIMEOUT` | 5 | 接続タイムアウト（解決した全 IP でこの予算を共有する fail fast） |
+| `FREEAGENT_DEAD_MODEL_TTL` | 21600 | 廃止・不適合モデル（`gone` / `http_400` / `http_404` / `http_410` / `http_422`）を選抜から外す長期クールダウン秒（0 で無効） |
+| `FREEAGENT_TRACE_KEEP_DAYS` | 30 | 起動時の traces 保持日数（0 で剪定しない） |
+| `FREEAGENT_BACKUP_DIR` | `<state>/backups` | バックアップ先 |
+| `FREEAGENT_BACKUP_KEEP` | 5 | 残すバックアップ世代数 |
+| `FREEAGENT_BACKUP_INTERVAL_H` | 24 | バックアップ間隔（時間・0 で毎回） |
+| `FREEAGENT_MAINTENANCE` | 1 | 起動時の自動保守（0 で無効） |
+| `FREEAGENT_TRACE_DISABLED` | 空 | `1` で traces の記録を止める |
+| `FREEAGENT_MAX_PROMPTS_PER_CALL` / `FREEAGENT_MAX_MODELS_PER_CALL` | 16 / 16 | 1 回の呼び出しの件数上限 |
+| `FREEAGENT_MAX_MAP_ITEMS` / `FREEAGENT_MAX_CALLS_PER_RUN` | 64 / 40 | `map` の最大件数 / `fanout` の最大呼び出し数 |
+| `FREEAGENT_COALESCE_WAIT` | 5 | 同じ呼び出しの合流待ち（秒） |
+| `FREEAGENT_PROVIDER_ORDER` | 18 社の既定順 | 在庫・選抜の順序（先頭は `nous`） |
+| `FREEAGENT_QUOTA_RPD` / `FREEAGENT_QUOTA_RPD_<PROVIDER>` | 0 | 1 日あたりの要求上限（0 で無効・原子的に予約） |
+| `FREEAGENT_HTTP_TOKEN` | 空 | HTTP の Bearer 必須化（空なら loopback の Host/Origin ガードのみ） |
+| `FREEAGENT_HTTP_ALLOW_HOST` | 空 | Host ガードで追加許可するホスト名 |
+| `FREEAGENT_HTTP_PORT` / `FREEAGENT_HTTP_HOST` | 8791 / 127.0.0.1 | 常駐ランチャ（`run_server.pyw`）の待ち受け |
+| `FREEAGENT_ENV_FILE` / `FREEAGENT_KEEP_SESSION_ENV` | 空 | 常駐ランチャが読む追加の env ファイル / セッション env 除去の無効化 |
+| `FREEAGENT_ALLOW_AGENT` | 空 | `freeagent_delegate` の有効化（`1` で有効。既定は無効） |
+| `FREEAGENT_HERMES_BIN` | `hermes` | delegate が起動する Hermes CLI（パス or コマンド） |
+| `FREEAGENT_ADMIT_MODE` | 空 | admit の accept_mode 上書き（off / observe / auto） |
+| `FREEAGENT_BASE_URL` / `FREEAGENT_API_KEY` | `http://127.0.0.1:8645/v1` / 空 | `nous`（Hermes proxy）の接続先とキー。キー未設定時は `LOCALAPPDATA` がある環境で `%LOCALAPPDATA%\hermes\proxy_token` を読む（`FREEAGENT_PROXY_TOKEN_FILE` で差し替え可） |
+| `FREEAGENT_<PROVIDER>_BASE_URL` | — | 提供元の接続先を差し替え（例 `FREEAGENT_ZAI_BASE_URL`） |
+| `FREEAGENT_HF_CREDITS` / `FREEAGENT_GROQ_FREE_TIER` / `FREEAGENT_CLOUDFLARE_FREE_PLAN` / `FREEAGENT_GEMINI_FREE_TIER` / `FREEAGENT_GEMINI_UNPAID_DATA_ACK` / `FREEAGENT_VERCEL_FREE_TIER` / `FREEAGENT_OLLAMA_FREE_PLAN` / `FREEAGENT_ZAI_FREE_TIER` / `FREEAGENT_MISTRAL_FREE_PLAN` / `FREEAGENT_MODELSCOPE_FREE_PLAN` / `FREEAGENT_CEREBRAS_FREE_TRIAL` / `FREEAGENT_SAMBANOVA_FREE_TIER` / `FREEAGENT_NOVITA_FREE_CREDITS` / `FREEAGENT_SILICONFLOW_FREE_TIER` / `FREEAGENT_LONGCAT_FREE_PLAN` / `FREEAGENT_OPENCODE_FREE_TIER` | 空 | 各提供元を有効にする確認フラグ（`=1` で有効。上の提供元表を参照） |
+| `FREEAGENT_GITHUB_TOKEN` / `FREEAGENT_CINII_APPID` / `FREEAGENT_LIBRARIESIO_KEY` / `FREEAGENT_ZBMATH_ACK` / `FREEAGENT_QIITA_TOKEN` / `FREEAGENT_NVD_API_KEY` / `FREEAGENT_NVD_INTERVAL` | 空 | 知識ソースのキー・ゲート・間隔 |
 
 ## 🧩 Hermes 以外で使うとき
 
 Claude Code などの MCP クライアントからも stdio で使えます。ただし既定の `nous` は Hermes のプロキシが必要です。
 Hermes がない環境では API キーを使う提供元を選びます（[必要なキー・条件](#-api-キーの設定)）。
-`SOUL.md`・`apply_proactive.py` による自動利用設定は Hermes 専用です。
-
-起動元は `FREEAGENT_HARNESS` とクライアントの名乗りから判定します。
-Hermes 以外と判定しても止めずに警告し、判別不能なら stderr に案内を 1 行出します。
-警告はプロセスごと・各チャネル 1 回。`FREEAGENT_HARNESS_WARN=0` で表示を止められます。
-判定結果は `structuredContent.harness` やモデル一覧で確認できます。
 
 ## 🧪 検証・開発者向け情報
 
-実装の契約・設計理由は [SPEC.md](SPEC.md)、変更時の手順は [AGENTS.md](AGENTS.md) にあります。
-以下はリポジトリのルートで実行します。`env` の例は Bash / Git Bash 用です。
-
 ```bash
-python -m compileall -q src/freeagent_bind
-python scripts/check_integrity.py
-python -m unittest discover -s tests
-python scripts/smoke_stdio.py
-python scripts/check_offline.py
-python scripts/gen_cases.py
-python scripts/measure_quality.py --cases builtin --strategies single
-python scripts/measure_adoption.py
-python scripts/measure_kb.py --report
-python scripts/measure_parallel_load.py --calls 8 --jobs 8 --workers 8 --delay 0.5 --budget 0.1
-python scripts/apply_proactive.py
-python scripts/apply_proactive.py --check
+# 全テスト（ネットワーク不要・FakeHttp ベース）
+PYTHONPATH=src:. python -m unittest discover -s tests -t .
+
+# ゲート（compileall → 全テスト）
+python scripts/check.py
 ```
 
-追加のネットワーク検証:
-
-```bash
-FREEAGENT_PROBE_NET=1 python scripts/smoke_stdio.py
-# 以下はシェルの環境変数でキーを渡す。MCP env のキーは自動では使われません。
-env -u PYTHONPATH PYTHONPATH=src python scripts/probe_providers.py
-env -u PYTHONPATH PYTHONPATH=src python scripts/warmup_models.py --page 25
+```
+src/freeagent/
+  __main__.py            CLI（stdio / http / maintain）
+  maintenance.py         SQLite 保守（日次バックアップ・traces 剪定・VACUUM）
+  protocol.py            MCP JSON-RPC（initialize / tools/list / tools/call / progress / cancel）
+  transport_stdio.py     1 行 1 JSON-RPC・並列 dispatch・終了時 drain
+  transport_http.py      Streamable HTTP（POST/GET SSE/DELETE・セッション・Host/Origin/トークン・/healthz）
+  render.py              structuredContent → テキスト
+  providers.py           ProviderSpec 18 社・カタログ・選抜・call_model・分類・クールダウン・クォータ
+  source_spec.py         SourceSpec・共通ヘルパー・レート制御・fetch
+  sources_builtin.py     既定 6 ソースの URL ビルダーとパーサ
+  sources_extra.py       追加 24 ソース（SourceSpec 1 行＋パーサ。custom / gate / precheck）
+  sources.py             レジストリ（30）・search_source・knowledge_lookup
+  tools/                 think / ask(ask,panel,map,fanout) / knowledge(lookup,grounded) / models(models,diagnose)
+                         / consult / agent / delegate / admit
+  core/
+    ctx.py               Settings / Ctx / CallScope(contextvars) / 予算
+    store.py             SQLite(WAL) スキーマと原子的操作
+    runner.py            run_parallel / Coalescer
+    httpc.py             UrllibHttp（http.client・to_thread・bounded_connect）
+    util.py
+tests/                   156 テスト（FakeHttp・実 stdio サブプロセス往復・HTTP ガード・healthz・実ローカル HTTP・保守）
+scripts/check.py         compileall + 全テスト
+scripts/windows/
+  run_server.pyw         常駐サーバー起動（pythonw・env 読み込み・セッション env 除去・ログ）
+  Hermes_Freeagent.vbs   監視・起動 VBS（@@REPO@@ はインストーラが置換）
+  install_service.py     サービスディレクトリ・スタートアップ・監視タスクの登録
 ```
 
-- `measure_parallel_load.py` は実際の `run_parallel` を模擬 I/O で動かすオフライン計測です。
-  返却時に動いている worker 数・最大同時数・Python 管理メモリのピークを JSON で返します。
-  計測自体の負荷を含み、実 API や提供元のゲート、実運用の性能を再現するものではありません。
-- `smoke_stdio.py` は接続・一覧・エラー経路の確認です。`FREEAGENT_PROBE_NET=1` でもモデル一覧取得までで、
-  **終了コード 0 でも Free 候補が 0 の場合があります。モデルの実回答の保証ではありません。**
-- `probe_providers.py` は推論を試しますがフォールバック可能です。要求モデルと実際に答えたモデルを確認してください。
-- `warmup_models.py` は実推論を行い、品質統計・クールダウンなどを保存します。**無料枠を消費します。**
-  終了コード 0 だけで判断せず、応答件数・スキップ・失敗を確認してください。
-- シェルの環境と MCP 子プロセスの環境は別です。シェルでキー無しでも、MCP `env` 経由では推論できる場合があります。
-- `env -u PYTHONPATH PYTHONPATH=src` は Hermes 側の import パス混入を避けるための指定です。
-
-検索 API の時間帯別の計測（Windows の定期実行登録は任意）:
-
-```bash
-python scripts/measure_kb.py --report       # 既存記録を表示するだけ
-python scripts/measure_kb.py                # 実際に検索して所要時間を記録
-python scripts/measure_kb.py --schedule 24 # 1 時間ごとに 24 回測定するタスクを登録
-python scripts/measure_kb.py --unschedule  # 登録したタスクを解除
-```
-
-記録は所要秒・成否・件数などで、本文は保存しません。Hermes の外で動くため MCP `env` は反映されません。
-
-パッケージとしてインストールしたい場合だけ `pip install -e .` を使い、
-`hermes-freeagent-bind` または `python -m freeagent_bind` で起動できます。
+- CI（GitHub Actions）は ubuntu-latest / windows-latest × Python 3.11〜3.13 で `pip install -e .` → `python scripts/check.py` を実行します。
+- 実測（2026-12-17・開発環境）: テスト 156 件緑（約 8.5 秒）。`tools/list` は 13 ツール・12,989 文字（description 合計 1,734 文字）。追加 24 ソース中 20 本で実データの引用を確認。zenodo は接続予算の共有で 25 秒期限切れ → 1.39 秒（英語）/ 2.51 秒（日本語）で 3 件取得。既定ソースは wikipedia 0.86 / crossref 2.32 / openalex 1.75 / github 0.38 / mdn 0.47 / zenodo 1.50 秒（各 2 件）。
 
 ## 📄 ライセンス
 
-MIT。データは各提供元（arXiv / Crossref / OpenAlex / Wikimedia / GitHub、明示指定の DataCite / OpenAIRE / Zenodo / ROR / DOAJ / npm / crates.io / CiNii / OSV / IETF / INSPIRE-HEP / OEIS / Hugging Face / Hacker News / Software Heritage / Libraries.io / Internet Archive / Qiita / OpenReview / MDN Web Docs / DevDocs / NVD / Terraform Registry /
-zbMATH）の条件に従って利用し、回答には出典を表示してください。対象は科学（物理・数学・計算機）とプログラミングまでで、医学・生物学は対象外です。
+MIT — [LICENSE](LICENSE)
+
+データは各提供元（arXiv / Crossref / OpenAlex / Wikimedia / GitHub、明示指定の DataCite / OpenAIRE / Zenodo / ROR / DOAJ / npm / crates.io / CiNii / OSV / IETF / INSPIRE-HEP / OEIS / Hugging Face / Hacker News / Software Heritage / Libraries.io / Internet Archive / Qiita / OpenReview / MDN Web Docs / DevDocs / NVD / Terraform Registry / zbMATH）の条件に従って利用し、回答には出典を表示してください。

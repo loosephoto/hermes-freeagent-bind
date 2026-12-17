@@ -1,19 +1,12 @@
-# Python
 __pycache__/
-*.py[cod]
+*.pyc
+.pytest_cache/
 *.egg-info/
 .venv/
-venv/
+.env
 build/
 dist/
-
-# 秘匿情報・ローカル設定（APIキーはコミットしない）
-.env
-.env.*
-*.key
-*.pem
-
-# 実行時の生成物・ログ
-*.log
-.cache/
-output/
+.state/
+*.db
+*.db-wal
+*.db-shm

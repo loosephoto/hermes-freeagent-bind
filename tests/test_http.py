@@ -1,0 +1,161 @@
+"""HTTP トランスポート: セッション・ガード（Origin/Host/トークン）・tools/list。"""
+from __future__ import annotations
+
+import asyncio
+import http.client
+import json
+import os
+import unittest
+import urllib.error
+import urllib.request
+
+from freeagent.protocol import MCPServer
+from freeagent.transport_http import HttpTransport
+from tests.helpers import cleanup, make_ctx
+
+
+def _get(port: int, path: str, headers: dict | None = None, method: str = "GET"):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request(method, path, headers=headers or {})
+    resp = conn.getresponse()
+    data = resp.read().decode("utf-8", "replace")
+    out = (resp.status, dict(resp.getheaders()), data)
+    conn.close()
+    return out
+
+
+def _post(port: int, body, headers: dict | None = None):
+    h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    h.update(headers or {})
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/mcp", data=json.dumps(body).encode(), headers=h,
+                                 method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, resp.headers.get("Mcp-Session-Id"), resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        try:
+            return exc.code, exc.headers.get("Mcp-Session-Id"), exc.read().decode("utf-8", "replace")
+        finally:
+            exc.close()
+
+
+class HttpTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.ctx, self.store, self.http, self.tmp = make_ctx()
+        self.addCleanup(lambda: (self.store.close(), cleanup(self.tmp)))
+        self.server = MCPServer(self.ctx)
+        self.transport = HttpTransport(self.server, self.ctx, host="127.0.0.1", port=0)
+        await self.transport.start()
+        self.port = self.transport.bound_port
+        self.addCleanup(lambda: asyncio.get_event_loop().create_task(self.transport.close()))
+
+    async def test_initialize_session_and_tools_list(self) -> None:
+        status, sid, body = await asyncio.to_thread(_post, self.port, {
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}},
+        })
+        self.assertEqual(status, 200)
+        self.assertTrue(sid)
+        data = json.loads(body)
+        self.assertEqual(data["result"]["serverInfo"]["name"], "hermes-freeagent-bind")
+        status2, _, body2 = await asyncio.to_thread(_post, self.port,
+                                                    {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                                                    {"Mcp-Session-Id": sid})
+        self.assertEqual(status2, 200)
+        self.assertEqual(len(json.loads(body2)["result"]["tools"]), 13)
+
+    async def test_notification_gets_202(self) -> None:
+        status, sid, _ = await asyncio.to_thread(_post, self.port, {
+            "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+        status2, _, body = await asyncio.to_thread(_post, self.port,
+                                                   {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                                                   {"Mcp-Session-Id": sid})
+        self.assertEqual(status2, 202)
+        self.assertEqual(body, "")
+
+    async def test_stale_session_id_is_adopted_after_restart(self) -> None:
+        # サーバ再起動後、クライアントが古い Mcp-Session-Id のまま tools/list を送っても
+        # 400 にせず、そのセッション ID を引き継いで応答する（Hermes gateway は再初期化しない）。
+        status, resp_sid, body = await asyncio.to_thread(
+            _post, self.port, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            {"Mcp-Session-Id": "stale-session-abc"})
+        self.assertEqual(status, 200)
+        self.assertEqual(resp_sid, "stale-session-abc")
+        self.assertEqual(len(json.loads(body)["result"]["tools"]), 13)
+        self.assertIn("stale-session-abc", self.transport.sessions)
+
+    async def test_origin_and_host_guard(self) -> None:
+        body = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}
+        st, _, _ = await asyncio.to_thread(_post, self.port, body, {"Origin": "https://evil.example"})
+        self.assertEqual(st, 403)
+        st2, _, _ = await asyncio.to_thread(_post, self.port, body, {"Origin": "http://localhost:9120"})
+        self.assertEqual(st2, 200)
+
+        def bad_host() -> int:
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("POST", "/mcp", body=json.dumps(body), headers={"Host": "evil.example", "Content-Type": "application/json"})
+            resp = conn.getresponse()
+            out = resp.status
+            conn.close()
+            return out
+
+        self.assertEqual(await asyncio.to_thread(bad_host), 403)
+
+    async def test_unknown_path_404(self) -> None:
+        def req() -> int:
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("GET", "/nope")
+            resp = conn.getresponse()
+            out = resp.status
+            conn.close()
+            return out
+
+        self.assertEqual(await asyncio.to_thread(req), 404)
+
+    async def test_healthz_ok_and_guards(self) -> None:
+        status, headers, body = await asyncio.to_thread(_get, self.port, "/healthz")
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", headers.get("Content-Type", headers.get("content-type", "")))
+        data = json.loads(body)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["name"], "hermes-freeagent-bind")
+        self.assertEqual(data["tools"], 13)
+        self.assertIsInstance(data["pid"], int)
+        self.assertEqual(data["port"], self.port)
+        self.assertGreaterEqual(data["uptime_s"], 0)
+        # Host ガードは /healthz にも効く
+        st2, _, _ = await asyncio.to_thread(_get, self.port, "/healthz", {"Host": "evil.example"})
+        self.assertEqual(st2, 403)
+        # GET / HEAD 以外は 405
+        st3, _, _ = await asyncio.to_thread(_get, self.port, "/healthz", None, "POST")
+        self.assertEqual(st3, 405)
+        st4, _, body4 = await asyncio.to_thread(_get, self.port, "/healthz", None, "HEAD")
+        self.assertEqual(st4, 200)
+        self.assertEqual(body4, "")
+
+
+class HttpTokenTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.ctx, self.store, self.http, self.tmp = make_ctx(env_extra={"FREEAGENT_HTTP_TOKEN": "s3cret"})
+        self.addCleanup(lambda: (self.store.close(), cleanup(self.tmp)))
+        self.server = MCPServer(self.ctx)
+        self.transport = HttpTransport(self.server, self.ctx, host="127.0.0.1", port=0)
+        await self.transport.start()
+        self.port = self.transport.bound_port
+        self.addCleanup(lambda: asyncio.get_event_loop().create_task(self.transport.close()))
+
+    async def test_token_required(self) -> None:
+        body = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}
+        st, _, _ = await asyncio.to_thread(_post, self.port, body)
+        self.assertEqual(st, 401)
+        st2, _, _ = await asyncio.to_thread(_post, self.port, body, {"Authorization": "Bearer s3cret"})
+        self.assertEqual(st2, 200)
+
+    async def test_healthz_does_not_require_token(self) -> None:
+        st, _, body = await asyncio.to_thread(_get, self.port, "/healthz")
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(body)["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()
