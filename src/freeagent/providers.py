@@ -27,6 +27,7 @@ class ProviderSpec:
     base_url: str
     key: str
     key_env: str | None
+    key_env_aliases: tuple[str, ...] = ()
     free_kind: str = "pricing"  # pricing | allowlist | credit | hf_credits
     free_model_ids: tuple[str, ...] = ()
     required_env_flags: tuple[str, ...] = ()
@@ -43,17 +44,34 @@ def _on(env: Mapping[str, str], name: str) -> bool:
     return str(env.get(name, "")).strip().lower() in ("1", "true", "yes", "on")
 
 
+def _resolve_key(env: Mapping[str, str], key_env: str | None, aliases: tuple[str, ...] = ()) -> str:
+    for name in (key_env, *aliases):
+        if not name:
+            continue
+        val = (env.get(name) or "").strip()
+        if val:
+            return val
+    return ""
+
+
 def provider_specs(env: Mapping[str, str]) -> dict[str, ProviderSpec]:
     """環境変数を読んでレジストリを組み立てる（毎回新しく作る＝テストで差し替え可能）。"""
     E = env.get
 
-    def spec(name: str, default_base: str, key_env: str | None, **kw: Any) -> ProviderSpec:
+    def spec(
+        name: str,
+        default_base: str,
+        key_env: str | None,
+        *,
+        key_env_aliases: tuple[str, ...] = (),
+        **kw: Any,
+    ) -> ProviderSpec:
         up = name.upper()
         base = E(f"FREEAGENT_{up}_BASE_URL") or default_base
-        key = (E(key_env) if key_env else None) or ""
+        key = _resolve_key(env, key_env, key_env_aliases)
         if name == "nous":
             base = E("FREEAGENT_BASE_URL") or default_base
-            key = E("FREEAGENT_API_KEY") or ""
+            key = (E("FREEAGENT_API_KEY") or "").strip()
             if not key:
                 # Hermes のローカル proxy は同じユーザーの %LOCALAPPDATA%\hermes\proxy_token に
                 # トークンを置く。LOCALAPPDATA が env にあるとき（実プロセス）だけ読む
@@ -68,14 +86,13 @@ def provider_specs(env: Mapping[str, str]) -> dict[str, ProviderSpec]:
                     except OSError:
                         key = ""
             key = key or "proxy-attaches-real-credentials"
-        if name == "opencode" and not key:
-            key = E("OPENCODE_GO_API_KEY") or ""
-        if name == "huggingface" and not key:
-            key = E("HUGGINGFACE_API_KEY") or ""
         if name == "cloudflare":
             acct = E("CLOUDFLARE_ACCOUNT_ID") or ""
             base = base.replace("/accounts//ai", f"/accounts/{acct}/ai")
-        return ProviderSpec(name=name, base_url=base, key=key, key_env=key_env, **kw)
+        return ProviderSpec(
+            name=name, base_url=base, key=key, key_env=key_env,
+            key_env_aliases=key_env_aliases, **kw,
+        )
 
     rows = [
         spec("nous", "http://127.0.0.1:8645/v1", None, always_ready=True, free_kind="pricing",
@@ -84,7 +101,8 @@ def provider_specs(env: Mapping[str, str]) -> dict[str, ProviderSpec]:
              note="OpenRouter の :free SKU"),
         spec("nvidia", "https://integrate.api.nvidia.com/v1", "NVIDIA_API_KEY", free_kind="credit",
              note="NVIDIA NIM（無料クレジット枠。一覧に廃止が混在 → probe で確認）"),
-        spec("huggingface", "https://router.huggingface.co/v1", "HF_TOKEN", free_kind="hf_credits",
+        spec("huggingface", "https://router.huggingface.co/v1", "HF_TOKEN",
+             key_env_aliases=("HUGGINGFACE_API_KEY",), free_kind="hf_credits",
              opt_in_env="FREEAGENT_HF_CREDITS",
              note="HF Inference Providers（既定では在庫に出さない。FREEAGENT_HF_CREDITS=1 のときだけ）"),
         spec("groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY", free_kind="allowlist",
@@ -128,7 +146,8 @@ def provider_specs(env: Mapping[str, str]) -> dict[str, ProviderSpec]:
              required_env_flags=("FREEAGENT_SILICONFLOW_FREE_TIER",), note="無料モデル確認が必須"),
         spec("longcat", "https://api.longcat.chat/openai/v1", "LONGCAT_API_KEY", free_kind="credit",
              required_env_flags=("FREEAGENT_LONGCAT_FREE_PLAN",), note="無料枠確認が必須"),
-        spec("opencode", "https://opencode.ai/zen/v1", "OPENCODE_ZEN_API_KEY", free_kind="allowlist",
+        spec("opencode", "https://opencode.ai/zen/v1", "OPENCODE_ZEN_API_KEY",
+             key_env_aliases=("OPENCODE_GO_API_KEY",), free_kind="allowlist",
              free_model_ids=("deepseek-v4.1-flash-free", "glm-5.3-flash-free", "beam-free", "flint-40b-free",
                              "mimo-v2.6-flash-free", "jev-1.13-free", "nemotron-3.5-lightning-free",
                              "nemotron-3.5-super-vl-free"),
@@ -147,8 +166,9 @@ def missing_settings(spec: ProviderSpec, env: Mapping[str, str]) -> list[str]:
     if spec.always_ready:
         return []
     out: list[str] = []
-    if spec.key_env and not (env.get(spec.key_env) or "").strip():
-        out.append(f"{spec.key_env}（APIキー）")
+    if spec.key_env and not _resolve_key(env, spec.key_env, spec.key_env_aliases):
+        names = " / ".join((spec.key_env, *spec.key_env_aliases))
+        out.append(f"{names}（APIキー）")
     for flag in spec.required_env_flags:
         if not _on(env, flag):
             out.append(f"{flag}=1（利用条件の確認）")
@@ -285,9 +305,9 @@ def diverse_order(refs: list[str]) -> list[str]:
 
 DEFAULT_MODEL_SCORE = 0.5625  # Beta(1,1) の mean + 0.25·sd
 
-# 「このモデルはもう呼べない」と判断する失敗分類（提供元の一時障害と分けて長期クールダウンにする）。
-# 404=廃止、422=チャット以外（nvidia の抽出モデル等）、400/410 も同様に恒久的な不適合として扱う。
-DEAD_MODEL_CLASSES = ("gone", "http_422", "http_400", "http_404", "http_410")
+# 「このモデルはもう呼べない」と判断する失敗分類（提供元の一時障害や入力起因の 400 と分けて長期クールダウンにする）。
+# 404/410=廃止、422=チャット以外（nvidia の抽出モデル等）。400 はモデル不存在・廃止などの恒久エラーだけを gone として扱う。
+DEAD_MODEL_CLASSES = ("gone", "http_422", "http_404", "http_410")
 
 
 def _matches(ref: str, pattern: str) -> bool:
@@ -362,14 +382,32 @@ async def resolve_models(
 
 # ---- エラー分類 ---------------------------------------------------------
 
+_GONE_400_HINTS = (
+    "not found",
+    "does not exist",
+    "not a valid model",
+    "unknown model",
+    "invalid model id",
+    "invalid model name",
+    "model_not_found",
+    "model_decommissioned",
+    "decommissioned",
+    "not a chat model",
+)
+
+
 def classify_error(status: int, body: Any, error_text: str = "") -> str:
     blob = error_text or ""
     if isinstance(body, dict):
         err = body.get("error")
         if isinstance(err, dict):
-            blob += " " + str(err.get("message") or err.get("code") or err.get("type") or "")
+            for key in ("message", "code", "type"):
+                if err.get(key):
+                    blob += " " + str(err[key])
         elif err:
             blob += " " + str(err)
+        elif body.get("message"):
+            blob += " " + str(body["message"])
     low = blob.lower()
     if status == 429 or "rate limit" in low or "too many requests" in low:
         if any(k in low for k in ("quota", "credit", "insufficient", "balance")):
@@ -383,7 +421,7 @@ def classify_error(status: int, body: Any, error_text: str = "") -> str:
         return "unauthorized"
     if status >= 500:
         return "upstream"
-    if status == 400 and "model" in low and ("not found" in low or "does not exist" in low):
+    if status == 400 and "model" in low and any(h in low for h in _GONE_400_HINTS):
         return "gone"
     return f"http_{status}" if status else "error"
 

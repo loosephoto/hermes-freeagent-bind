@@ -10,6 +10,7 @@ import html
 import json
 import re
 import urllib.parse
+import weakref
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping
 
@@ -124,18 +125,40 @@ def round_robin_headers(headers: Mapping[str, str] | None) -> dict[str, str]:
 # ---- レート制御と取得 ------------------------------------------------------
 
 _NEXT_ALLOWED: dict[str, float] = {}
+_THROTTLE_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _throttle_lock(loop: asyncio.AbstractEventLoop, key: str) -> asyncio.Lock:
+    locks = _THROTTLE_LOCKS.get(loop)
+    if locks is None:
+        locks = {}
+        _THROTTLE_LOCKS[loop] = locks
+    lock = locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        locks[key] = lock
+    return lock
 
 
 async def throttle(ctx: Any, spec: SourceSpec, budget_key: str | None = None) -> None:
-    iv = spec.interval_s(ctx) if callable(spec.interval_s) else float(spec.interval_s)
+    iv = float(spec.interval_s(ctx) if callable(spec.interval_s) else spec.interval_s)
     if iv <= 0:
         return
     loop = asyncio.get_running_loop()
     key = budget_key or spec.budget_key or spec.name
-    wait = _NEXT_ALLOWED.get(key, 0.0) - loop.time()
-    if wait > 0:
-        await asyncio.sleep(min(wait, 30.0))
-    _NEXT_ALLOWED[key] = loop.time() + iv
+    async with _throttle_lock(loop, key):
+        while True:
+            now = loop.time()
+            wait = _NEXT_ALLOWED.get(key, 0.0) - now
+            if wait <= 0:
+                break
+            await asyncio.sleep(wait)
+            # テスト等で asyncio.sleep がモックされ時刻が進まない場合のスピンを防ぐ
+            if loop.time() - now < min(wait * 0.5, 0.005):
+                break
+        _NEXT_ALLOWED[key] = loop.time() + iv
 
 
 async def fetch(

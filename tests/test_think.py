@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import unittest
 
-from freeagent.tools.think import MAX_PLAN, tool_think
-from tests.helpers import cleanup, make_ctx
+from freeagent.tools.think import MAX_PLAN, _parse_verdict, tool_think
+from tests.helpers import CATALOG, cleanup, make_ctx, openai_ok
 
 
 class ThinkTest(unittest.IsolatedAsyncioTestCase):
@@ -127,6 +127,35 @@ class ThinkTest(unittest.IsolatedAsyncioTestCase):
         sid = r["session_id"]
         v = await self.call(view=True, session_id=sid)
         self.assertEqual(v["latest"][0]["kind"], "conclusion")
+
+    async def test_parse_verdict_uses_header_line_not_reason_body(self) -> None:
+        cases = [
+            ("判定: 支持\n反証なし", "supported"),
+            ("判定: 未確定\n支持する証拠が不足", "inconclusive"),
+            ("判定: 支持", "supported"),
+            ("判定: 反証\n支持できる部分はあるが前提が誤り", "refuted"),
+            ("判定：支持（反証なし）", "supported"),
+            ("**判定**: **反証**\n矛盾あり", "refuted"),
+            ("判定: 支持しない\n根拠が弱い", "refuted"),
+            ("判定: 支持 / 反証 / 未確定", "inconclusive"),
+            ("判定: 様子見\n支持できる", "inconclusive"),
+            ("この思考には反証なし。支持します。", "inconclusive"),
+            ("", "inconclusive"),
+            ("Verdict: supported\nNo refutation found.", "supported"),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(_parse_verdict(text), expected)
+
+    async def test_verify_vote_tallies_header_verdict(self) -> None:
+        self.http.routes = [
+            ("GET", "/models", 200, CATALOG),
+            ("POST", "/chat/completions", 200, openai_ok("判定: 支持\n反証なし。手順は妥当。")),
+        ]
+        r = await self.call(thought="手順は妥当", question="Q", verify=True, models=["nous/m1:free"])
+        self.assertEqual(r["verification"]["verdict"], "supported")
+        self.assertEqual(r["verification"]["counts"], {"supported": 1, "refuted": 0, "inconclusive": 0})
+        self.assertEqual(r["verification"]["votes"][0]["verdict"], "supported")
 
 
 if __name__ == "__main__":

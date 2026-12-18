@@ -547,7 +547,7 @@ PYTHONPATH=src python -m freeagent maintain [--backup] [--vacuum] [--prune-days 
 | `FREEAGENT_KB_DEADLINE` | 8 | 知識検索全体の締め切り（秒） |
 | `FREEAGENT_HTTP_TIMEOUT` | 60 | 1 HTTP 要求の上限（秒） |
 | `FREEAGENT_HTTP_CONNECT_TIMEOUT` | 5 | 接続タイムアウト（解決した全 IP でこの予算を共有する fail fast） |
-| `FREEAGENT_DEAD_MODEL_TTL` | 21600 | 廃止・不適合モデル（`gone` / `http_400` / `http_404` / `http_410` / `http_422`）を選抜から外す長期クールダウン秒（0 で無効） |
+| `FREEAGENT_DEAD_MODEL_TTL` | 21600 | 廃止・不適合モデル（`gone` / `http_404` / `http_410` / `http_422`）を選抜から外す長期クールダウン秒（0 で無効） |
 | `FREEAGENT_TRACE_KEEP_DAYS` | 30 | 起動時の traces 保持日数（0 で剪定しない） |
 | `FREEAGENT_BACKUP_DIR` | `<state>/backups` | バックアップ先 |
 | `FREEAGENT_BACKUP_KEEP` | 5 | 残すバックアップ世代数 |

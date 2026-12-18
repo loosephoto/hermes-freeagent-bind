@@ -19,7 +19,9 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-_DEFAULT_UA = "hermes-freeagent-bind/1.0.0"
+from .. import __version__
+
+_DEFAULT_UA = f"hermes-freeagent-bind/{__version__}"
 _REDIRECTS = (301, 302, 303, 307, 308)
 
 

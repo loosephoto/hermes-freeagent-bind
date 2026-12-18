@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from freeagent import __version__
 from freeagent.protocol import MCPServer
 from tests.helpers import CATALOG, cleanup, make_ctx, openai_ok
 
@@ -116,7 +117,7 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
             r1 = await rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                             "params": {"protocolVersion": "2025-06-18", "capabilities": {},
                                        "clientInfo": {"name": "test", "version": "0"}}})
-            self.assertEqual(r1["result"]["serverInfo"]["version"], "1.0.0")
+            self.assertEqual(r1["result"]["serverInfo"]["version"], __version__)
             assert proc.stdin
             proc.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
             await proc.stdin.drain()

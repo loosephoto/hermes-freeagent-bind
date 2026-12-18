@@ -5,8 +5,8 @@ import time
 import unittest
 
 from freeagent.providers import (
-    call_model, fetch_catalog, free_model_refs, is_free_row, missing_settings, probe_model, provider_ready,
-    provider_specs, select_models,
+    DEAD_MODEL_CLASSES, call_model, classify_error, fetch_catalog, free_model_refs, is_free_row,
+    missing_settings, probe_model, provider_ready, provider_specs, select_models,
 )
 from tests.helpers import CATALOG, cleanup, make_ctx, openai_ok
 
@@ -28,6 +28,63 @@ class ProvidersTest(unittest.IsolatedAsyncioTestCase):
         # キーだけ入っていても確認フラグが無ければ未 ready
         env3 = dict(self.ctx.env, GROQ_API_KEY="k")
         self.assertEqual(len(missing_settings(self.specs["groq"], env3)), 1)
+
+    async def test_alias_keys_satisfy_readiness_and_auth(self) -> None:
+        cases = [
+            ("huggingface", "HF_TOKEN", "HUGGINGFACE_API_KEY", "FREEAGENT_HF_CREDITS", "router.huggingface.co"),
+            ("opencode", "OPENCODE_ZEN_API_KEY", "OPENCODE_GO_API_KEY", "FREEAGENT_OPENCODE_FREE_TIER", "opencode.ai"),
+        ]
+        for name, primary, alias, flag, host in cases:
+            with self.subTest(provider=name):
+                # 正規名のみ + 確認フラグ
+                env_primary = {primary: "p-key", flag: "1"}
+                sp_primary = provider_specs(env_primary)[name]
+                self.assertEqual(sp_primary.key, "p-key")
+                self.assertTrue(provider_ready(sp_primary, env_primary))
+                self.assertEqual(missing_settings(sp_primary, env_primary), [])
+
+                # 別名のみ + 確認フラグ
+                env_alias = {alias: "a-key", flag: "1"}
+                sp_alias = provider_specs(env_alias)[name]
+                self.assertEqual(sp_alias.key, "a-key")
+                self.assertTrue(provider_ready(sp_alias, env_alias))
+                self.assertEqual(missing_settings(sp_alias, env_alias), [])
+
+                # 正規名が空白のみなら別名にフォールバック
+                env_blank = {primary: "   ", alias: "a-key", flag: "1"}
+                sp_blank = provider_specs(env_blank)[name]
+                self.assertEqual(sp_blank.key, "a-key")
+                self.assertTrue(provider_ready(sp_blank, env_blank))
+
+                # 両方あるときは正規名を優先
+                env_both = {primary: "p-key", alias: "a-key", flag: "1"}
+                self.assertEqual(provider_specs(env_both)[name].key, "p-key")
+
+                # 両方なし + 確認フラグ
+                env_nokey = {flag: "1"}
+                sp_nokey = provider_specs(env_nokey)[name]
+                self.assertEqual(sp_nokey.key, "")
+                self.assertFalse(provider_ready(sp_nokey, env_nokey))
+                miss_nokey = missing_settings(sp_nokey, env_nokey)
+                self.assertEqual(len(miss_nokey), 1)
+                self.assertIn(primary, miss_nokey[0])
+                self.assertIn(alias, miss_nokey[0])
+
+                # 別名のみ + 確認フラグなし（キーは充足、フラグのみ不足）
+                env_noflag = {alias: "a-key"}
+                sp_noflag = provider_specs(env_noflag)[name]
+                self.assertFalse(provider_ready(sp_noflag, env_noflag))
+                miss_noflag = missing_settings(sp_noflag, env_noflag)
+                self.assertEqual(len(miss_noflag), 1)
+                self.assertIn(flag, miss_noflag[0])
+
+                # 別名のみで call_model が通り Authorization に別名キーが乗る
+                routes = [("POST", host, 200, openai_ok("ok"))]
+                ctx, store, http, tmp = make_ctx(routes=routes, env_extra=env_alias)
+                self.addCleanup(lambda s=store, t=tmp: (s.close(), cleanup(t)))
+                res = await call_model(ctx, f"{name}/demo-free", "hi")
+                self.assertTrue(res["ok"])
+                self.assertEqual(http.chat_calls()[0]["headers"]["Authorization"], "Bearer a-key")
 
     async def test_free_row_rules(self) -> None:
         spec = self.specs["groq"]
@@ -199,6 +256,58 @@ class ProvidersTest(unittest.IsolatedAsyncioTestCase):
         res = await call_model(ctx, "nous/m1:free", "hi")
         self.assertEqual(res["error_class"], "gone")
         self.assertEqual(store.cooldown_until("nous", "m1:free"), 0.0)
+
+    async def test_classify_error_400_separates_request_error_from_gone_model(self) -> None:
+        for body in (
+            {"error": {"message": "maximum context length exceeded"}},
+            {"error": {"message": "This model's maximum context length is 8192 tokens"}},
+            {"error": {"message": "invalid temperature"}},
+        ):
+            cls = classify_error(400, body)
+            self.assertEqual(cls, "http_400")
+            self.assertNotIn(cls, DEAD_MODEL_CLASSES)
+        for body in (
+            {"error": {"message": "model not found"}},
+            {"error": {"message": "The model 'foo' does not exist"}},
+            {"error": {"message": "foo is not a valid model ID"}},
+            {"error": {"message": "The model has been retired", "code": "model_decommissioned"}},
+        ):
+            cls = classify_error(400, body)
+            self.assertEqual(cls, "gone")
+            self.assertIn(cls, DEAD_MODEL_CLASSES)
+
+    async def test_call_model_400_context_length_allows_retry_while_gone_excludes(self) -> None:
+        self.http.routes = [
+            ("GET", "/models", 200, CATALOG),
+            ("POST", "/chat/completions", 400, {"error": {"message": "maximum context length exceeded"}}),
+        ]
+        res_long = await call_model(self.ctx, "nous/m1:free", "x" * 50)
+        self.assertFalse(res_long["ok"])
+        self.assertEqual(res_long["error_class"], "http_400")
+        self.assertEqual(self.store.cooldown_until("nous", "m1:free"), 0.0)
+        self.assertIn("nous/m1:free", await select_models(self.ctx, 2))
+
+        self.http.routes = [
+            ("GET", "/models", 200, CATALOG),
+            ("POST", "/chat/completions", 200, openai_ok("short-ok")),
+        ]
+        res_short = await call_model(self.ctx, "nous/m1:free", "short")
+        self.assertTrue(res_short["ok"])
+        self.assertEqual(res_short["text"], "short-ok")
+
+        # 一方、モデル不存在の 400 は引き続き長期クールダウンで除外される
+        self.http.routes = [
+            ("GET", "/models", 200, CATALOG),
+            ("POST", "/chat/completions", 400, {"error": {"message": "model not found"}}),
+        ]
+        res_gone = await call_model(self.ctx, "nous/m1:free", "short")
+        self.assertEqual(res_gone["error_class"], "gone")
+        self.assertGreater(self.store.cooldown_until("nous", "m1:free"), time.time() + 3600)
+        self.assertEqual(await select_models(self.ctx, 2), ["nous/m2:free"])
+        n_before = len(self.http.chat_calls())
+        res_blocked = await call_model(self.ctx, "nous/m1:free", "short")
+        self.assertEqual(res_blocked["error_class"], "cooldown")
+        self.assertEqual(len(self.http.chat_calls()), n_before)
 
 
 if __name__ == "__main__":

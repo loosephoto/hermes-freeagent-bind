@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import time
 import uuid
 from typing import Any
@@ -301,12 +302,53 @@ _ALT_PROMPT = """以下の問いへの「別の進め方」を 2 つ、1 行ず�
 """
 
 
+_VERDICT_PREFIX_RE = re.compile(r"^(?:判定|verdict)\s*[:：]\s*(.+)$", re.IGNORECASE)
+_VERDICT_TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("inconclusive", re.compile(
+        r"^(?:未確定|判定不能|不明|保留|inconclusive\b)(?!\s*[/／|｜]\s*(?:支持|反証|不支持|supported\b|refuted\b))",
+        re.IGNORECASE,
+    )),
+    ("refuted", re.compile(
+        r"^(?:反証|不支持|否定|矛盾|支持しない|支持できない|refuted\b|unsupported\b)"
+        r"(?!\s*[/／|｜]\s*(?:支持|未確定|supported\b|inconclusive\b))",
+        re.IGNORECASE,
+    )),
+    ("supported", re.compile(
+        r"^(?:支持|肯定|supported\b)"
+        r"(?!しない|できない|せず|し得|し難|\s*[/／|｜]\s*(?:反証|不支持|未確定|refuted\b|unsupported\b|inconclusive\b))",
+        re.IGNORECASE,
+    )),
+)
+_BARE_VERDICT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("inconclusive", re.compile(r"^(?:未確定|inconclusive)[。.\s]*$", re.IGNORECASE)),
+    ("refuted", re.compile(r"^(?:反証|不支持|refuted|unsupported)[。.\s]*$", re.IGNORECASE)),
+    ("supported", re.compile(r"^(?:支持|supported)[。.\s]*$", re.IGNORECASE)),
+)
+
+
+def _clean_verdict_line(line: str) -> str:
+    s = re.sub(r"[*_`]+", "", line).strip()
+    return s.lstrip("#>-•・ \t\u3000")
+
+
 def _parse_verdict(text: str) -> str:
-    head = (text or "")[:300]
-    if "反証" in head or "不支持" in head or "矛盾" in head:
-        return "refuted"
-    if "支持" in head:
-        return "supported"
+    lines = [_clean_verdict_line(ln) for ln in (text or "").splitlines()]
+    non_empty = [ln for ln in lines if ln]
+    if not non_empty:
+        return "inconclusive"
+    for line in non_empty[:3]:
+        m = _VERDICT_PREFIX_RE.match(line)
+        if not m:
+            continue
+        rhs = m.group(1).lstrip("「『【[（(\"' \t\u3000")
+        for label, pat in _VERDICT_TOKEN_PATTERNS:
+            if pat.match(rhs):
+                return label
+        return "inconclusive"
+    first = non_empty[0].strip("「『【[]（）()\"' \t\u3000")
+    for label, pat in _BARE_VERDICT_PATTERNS:
+        if pat.match(first):
+            return label
     return "inconclusive"
 
 
