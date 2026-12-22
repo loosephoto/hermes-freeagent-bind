@@ -202,6 +202,31 @@ class HttpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(swept, 1)
         self.assertNotIn(sid, self.transport.sessions)
 
+    async def test_ipv6_host_guard_and_sse_handshake_failure_no_leak(self) -> None:
+        # M-7: [::1]:port は許可し、不正 Host は 403
+        self.assertTrue(self.transport._host_ok({"host": "[::1]:8791"}))
+        self.assertTrue(self.transport._host_ok({"host": "[::1]"}))
+        self.assertTrue(self.transport._host_ok({"host": "127.0.0.1:8791"}))
+        self.assertFalse(self.transport._host_ok({"host": "[::1]:evil"}))
+        self.assertFalse(self.transport._host_ok({"host": "[::1"}))
+        self.assertFalse(self.transport._host_ok({"host": "evil.example:8791"}))
+
+        # M-6: SSE ハンドシェイク書き込み失敗でも _session_sse がリークせず TTL 回収できる
+        class FailingWriter:
+            def write(self, _data: bytes) -> None:
+                pass
+
+            async def drain(self) -> None:
+                raise ConnectionResetError("handshake drop")
+
+        now = [2000.0]
+        self.ctx.clock = lambda: now[0]
+        await self.transport._serve_sse(None, FailingWriter(), {"mcp-session-id": "s-drop"})  # type: ignore[arg-type]
+        self.assertNotIn("s-drop", self.transport._session_sse)
+        now[0] = 2000.0 + self.ctx.settings.http_session_ttl_s + 5.0
+        self.assertGreaterEqual(self.transport.sweep_sessions(), 1)
+        self.assertNotIn("s-drop", self.transport.sessions)
+
 
 class HttpTokenTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:

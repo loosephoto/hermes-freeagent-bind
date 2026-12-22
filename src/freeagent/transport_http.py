@@ -138,8 +138,24 @@ class HttpTransport:
 
     def _host_ok(self, headers: dict[str, str]) -> bool:
         host = (headers.get("host") or "").strip().lower()
-        hostname = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
-        return hostname in self._allowed_hosts()
+        if not host:
+            return False
+        if host.startswith("["):
+            end = host.find("]")
+            if end == -1:
+                return False
+            hostname = host[1:end]
+            rest = host[end + 1:]
+            if rest and not (rest.startswith(":") and rest[1:].isdigit()):
+                return False
+        elif host.count(":") == 1:
+            hostname, port_s = host.rsplit(":", 1)
+            if not port_s.isdigit():
+                return False
+        else:
+            hostname = host
+        allowed = self._allowed_hosts()
+        return hostname in allowed or f"[{hostname}]" in allowed
 
     def health(self) -> dict[str, Any]:
         """死活確認用の最小情報（秘密・パス・在庫は含めない）。"""
@@ -279,19 +295,19 @@ class HttpTransport:
         queue = self._ensure_session(sid)
         closed = self._session_closed.setdefault(sid, asyncio.Event())
         self._session_sse[sid] = self._session_sse.get(sid, 0) + 1
-        crlf = "\x0d\x0a"
-        head = crlf.join([
-            "HTTP/1.1 200 OK",
-            "Content-Type: text/event-stream",
-            "Cache-Control: no-cache",
-            "Connection: close",
-            f"Mcp-Session-Id: {sid}",
-            "",
-            "",
-        ])
-        writer.write(head.encode("latin1"))
-        await writer.drain()
         try:
+            crlf = "\x0d\x0a"
+            head = crlf.join([
+                "HTTP/1.1 200 OK",
+                "Content-Type: text/event-stream",
+                "Cache-Control: no-cache",
+                "Connection: close",
+                f"Mcp-Session-Id: {sid}",
+                "",
+                "",
+            ])
+            writer.write(head.encode("latin1"))
+            await writer.drain()
             while not closed.is_set():
                 get_task = asyncio.create_task(queue.get())
                 close_task = asyncio.create_task(closed.wait())

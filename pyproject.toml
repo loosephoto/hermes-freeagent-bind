@@ -1,6 +1,6 @@
 [project]
 name = "hermes-freeagent-bind"
-version = "1.1.0"
+version = "1.1.1"
 description = "MCP server for Hermes Agent: parallel sub-LLM opinions, cited knowledge search, and a thinking ledger (stdlib only)"
 readme = "README.md"
 license = { text = "MIT" }

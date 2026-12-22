@@ -23,6 +23,7 @@ from .. import __version__
 
 _DEFAULT_UA = f"hermes-freeagent-bind/{__version__}"
 _REDIRECTS = (301, 302, 303, 307, 308)
+_SENSITIVE_REDIRECT_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
 
 
 @dataclass
@@ -160,7 +161,17 @@ class UrllibHttp:
                 except Exception:  # noqa: BLE001
                     pass
             if status in _REDIRECTS and location and cur_method in ("GET", "HEAD") and hop < 3:
-                cur_url = urllib.parse.urljoin(cur_url, location)
+                next_url = urllib.parse.urljoin(cur_url, location)
+                nparts = urllib.parse.urlsplit(next_url)
+                nport = nparts.port or (443 if nparts.scheme == "https" else 80)
+                same_origin = (
+                    (nparts.hostname or "").lower() == (parts.hostname or "").lower()
+                    and nport == port
+                    and not (parts.scheme == "https" and nparts.scheme == "http")
+                )
+                if not same_origin:
+                    h = {k: v for k, v in h.items() if k.lower() not in _SENSITIVE_REDIRECT_HEADERS}
+                cur_url = next_url
                 continue
             return HttpResponse(status, body.decode("utf-8", "replace"), resp_headers)
         raise ConnectionError(f"HTTP redirect loop: {url}")

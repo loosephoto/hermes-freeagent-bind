@@ -80,9 +80,25 @@ Verifier のゲートを通過した以下のワーカー成果とブラック�
 
 _VERDICT_PREFIX_RE = re.compile(r"^(?:判定|verdict)\s*[:：]\s*(.+)$", re.IGNORECASE)
 _VERDICT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("inconclusive", re.compile(r"^(?:inconclusive|未確定|保留|不明)\b", re.IGNORECASE)),
-    ("fail", re.compile(r"^(?:fail|failed|block|reject|不合格|差し戻し|失敗)\b", re.IGNORECASE)),
-    ("pass", re.compile(r"^(?:pass|passed|approve|ok|合格|承認)\b", re.IGNORECASE)),
+    ("inconclusive", re.compile(
+        r"^(?:inconclusive(?![a-z])|未確定|判定不能|保留|不明)"
+        r"(?!\s*[/／|｜]\s*(?:pass|fail|合格|不合格|承認|差し戻し))",
+        re.IGNORECASE,
+    )),
+    ("fail", re.compile(
+        r"^(?:fail(?:ed)?(?![a-z])|block(?:ed)?(?![a-z])|reject(?:ed)?(?![a-z])"
+        r"|不合格|不承認|差し戻し|失敗"
+        r"|合格(?:しない|できない|できません|しません|ではない|せず|されない|していない)"
+        r"|承認(?:しない|できない|できません|しません|ではない|せず|されない|していない))"
+        r"(?!\s*[/／|｜]\s*(?:pass|合格|承認|inconclusive|未確定))",
+        re.IGNORECASE,
+    )),
+    ("pass", re.compile(
+        r"^(?:pass(?:ed)?(?![a-z])|approve[ds]?(?![a-z])|ok(?![a-z])|合格|承認)"
+        r"(?!しない|できない|できません|しません|ではない|せず|されない|していない"
+        r"|\s*[/／|｜]\s*(?:fail|不合格|差し戻し|inconclusive|未確定))",
+        re.IGNORECASE,
+    )),
 )
 
 
@@ -122,11 +138,14 @@ def _parse_worker_specs(raw: Any) -> tuple[list[dict[str, Any]], str]:
             out.append({"profile": parts[0], "title": parts[1].replace("\n", " "), "skills": skills})
         elif isinstance(item, dict):
             prof = as_str(item.get("profile") or item.get("assignee")).strip()
-            title = as_str(item.get("title")).strip().replace("\n", " ")
-            if not prof or not title:
+            raw_title = as_str(item.get("title")).strip()
+            if not prof or not raw_title:
                 return [], f"workers[{idx}] には profile と title が必須です"
-            if ":" in prof or "\n" in prof:
+            if ":" in prof or "\n" in prof or "\r" in prof:
                 return [], f"workers[{idx}].profile に ':' や改行は使えません: {prof!r}"
+            if ":" in raw_title or "\n" in raw_title or "\r" in raw_title:
+                return [], f"workers[{idx}].title に ':' や改行は使えません（Hermes CLI の profile:title[:skills] と衝突します）: {raw_title!r}"
+            title = raw_title
             raw_sk = item.get("skills")
             if isinstance(raw_sk, str):
                 skills = [s.strip() for s in raw_sk.split(",") if s.strip()]
@@ -350,7 +369,7 @@ def _open_blockers(notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
             resolved_keys.add(sref)
         if kind == "handoff" and n.get("card_id"):
             ev_ok, _, _ = _check_evidence(body.get("evidence"), body.get("criteria"))
-            if ev_ok or not body.get("evidence"):
+            if ev_ok:
                 cid = str(n["card_id"])
                 later_handoff_max_id[cid] = max(later_handoff_max_id.get(cid, 0), int(n["id"]))
 
@@ -672,10 +691,18 @@ async def _action_post(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
     kind = as_str(args.get("kind"), "note").strip().lower() or "note"
     if kind not in NOTE_KINDS:
         return {"error": f"kind は {', '.join(NOTE_KINDS)} のいずれかです: {kind!r}", "action": "post"}
-    role = as_str(args.get("role"), "worker").strip().lower() or "worker"
-    if role not in ROLES:
-        return {"error": f"role は {', '.join(ROLES)} のいずれかです: {role!r}", "action": "post"}
+    raw_role = as_str(args.get("role")).strip().lower()
+    if raw_role and raw_role not in ROLES:
+        return {"error": f"role は {', '.join(ROLES)} のいずれかです: {raw_role!r}", "action": "post"}
     cid = _card_id(args)
+    if raw_role:
+        role = raw_role
+    else:
+        existing_card = ctx.store.swarm_for_card(cid) if cid else None
+        if existing_card and existing_card.get("swarm_id") == sid and existing_card.get("role"):
+            role = str(existing_card["role"])
+        else:
+            role = "worker"
     author = as_str(args.get("author")).strip()
     key = as_str(args.get("key")).strip()
     summary = as_str(args.get("summary")).strip()
@@ -697,12 +724,17 @@ async def _action_post(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
     elif kind == "handoff":
         if not summary and "value" not in args:
             return {"error": "kind=handoff では summary（または value）が必須です", "action": "post"}
-        body = {"summary": summary or as_str(args.get("value"))}
+        if summary:
+            sum_text = summary
+        else:
+            val = args.get("value")
+            sum_text = val if isinstance(val, str) else json.dumps(val, ensure_ascii=False, sort_keys=True)
+        body = {"summary": sum_text}
         if isinstance(args.get("evidence"), dict):
             body["evidence"] = args["evidence"]
         if isinstance(args.get("criteria"), list):
             body["criteria"] = args["criteria"]
-        if "value" in args and summary:
+        if "value" in args:
             body["value"] = args["value"]
         if body.get("evidence") or body.get("criteria"):
             ev_ok, ev_why, ev_n = _check_evidence(body.get("evidence"), body.get("criteria"))
@@ -727,7 +759,7 @@ async def _action_post(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
         body["resolved_blocker"] = resolved_blocker
 
     if cid:
-        ctx.store.swarm_register_card(sid, cid, role=role, assignee=author)
+        ctx.store.swarm_register_card(sid, cid, role=raw_role, assignee=author)
     note = ctx.store.swarm_note_add(
         swarm_id=sid, card_id=cid, role=role, author=author, key=key, kind=kind, body=body,
     )
@@ -758,6 +790,7 @@ async def _action_context(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
     state_bb = ctx.store.swarm_blackboard(sid)
     merged_bb = _merge_blackboards(kanban_snap if kanban_snap.get("found") else {}, state_bb)
     notes = ctx.store.swarm_notes(sid, limit=limit)
+    all_notes = ctx.store.swarm_notes(sid, limit=1000) if limit < 1000 else notes
     by_kind: dict[str, list[dict[str, Any]]] = {
         "handoffs": [], "findings": [], "decisions": [], "blockers": [], "gates": [], "notes": [],
     }
@@ -769,6 +802,7 @@ async def _action_context(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
         bucket = kind_map.get(str(n.get("kind") or ""))
         if bucket:
             by_kind[bucket].append(n)
+    all_handoffs = [n for n in all_notes if n.get("kind") == "handoff"]
 
     k_cards: list[str] = []
     if kanban_snap.get("found"):
@@ -784,10 +818,10 @@ async def _action_context(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
         "kanban": kanban_snap,
         "registered_cards": registered,
         "blackboard": merged_bb,
-        "handoffs": by_kind["handoffs"],
+        "handoffs": all_handoffs,
         "findings": by_kind["findings"],
         "decisions": by_kind["decisions"],
-        "open_blockers": _open_blockers(notes),
+        "open_blockers": _open_blockers(all_notes),
         "gates": by_kind["gates"],
         "notes": by_kind["notes"],
         "thoughts": thoughts,
@@ -869,10 +903,14 @@ async def _action_status(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
         synthesizer_status = (kanban_snap.get("synthesizer") or {}).get("status") or ""
     else:
         worker_cards = [c for c in registered if c.get("role") == "worker"]
-        handoff_cards = {str(h.get("card_id")) for h in handoffs if h.get("card_id")}
+        worker_id_set = {str(c["card_id"]) for c in worker_cards}
+        handoff_cards = {
+            str(h.get("card_id")) for h in handoffs
+            if h.get("card_id") and (not worker_id_set or str(h.get("card_id")) in worker_id_set)
+        }
         stage = (
             "blocked" if blockers
-            else ("verified" if isinstance(latest_gate, dict) and latest_gate.get("gate") == "pass"
+            else ("verified" if isinstance(latest_gate, dict) and latest_gate.get("gate") == "pass" and latest_gate.get("authorized", True)
                   else ("verifying" if worker_cards and all(c["card_id"] in handoff_cards for c in worker_cards)
                         else "state_only"))
         )
@@ -933,13 +971,41 @@ async def _action_verify(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
         for w in kanban_snap.get("workers") or []:
             kanban_workers[str(w["id"])] = w
 
-    expected = as_str_list(args.get("expected_workers"))
-    if not expected:
-        if kanban_workers:
-            expected = list(kanban_workers.keys())
-        else:
-            reg_w = [str(c["card_id"]) for c in registered if c.get("role") == "worker"]
-            expected = reg_w or list(handoff_by_card.keys())
+    # 既知の Verifier / Worker 集合を解決し、呼び出し元権限と縮小禁止を強制する
+    known_verifiers: set[str] = set()
+    if kanban_snap.get("found"):
+        vid = as_str((kanban_snap.get("topology") or {}).get("verifier_id")).strip()
+        if vid:
+            known_verifiers.add(vid)
+    for c in registered:
+        if c.get("role") == "verifier" and c.get("card_id"):
+            known_verifiers.add(str(c["card_id"]))
+
+    known_workers = list(dict.fromkeys([
+        *kanban_workers.keys(),
+        *(str(c["card_id"]) for c in registered if c.get("role") == "worker" and c.get("card_id")),
+    ]))
+    caller_card = _card_id(args) or as_str(ctx.env.get("HERMES_KANBAN_TASK")).strip()
+    caller_role = as_str(args.get("role")).strip().lower()
+    if known_verifiers:
+        caller_authorized = bool(caller_card and caller_card in known_verifiers)
+    else:
+        caller_authorized = (
+            (not caller_card or caller_card not in known_workers)
+            and caller_role in ("", "verifier", "orchestrator")
+        )
+    gate_warning = ""
+    if not caller_authorized:
+        require_evidence = True
+        record = False
+        gate_warning = (
+            f"Verifier 以外の呼び出し（card={caller_card or '(未指定)'}）のためゲート記録をスキップしました"
+            "（Verifier の card を指定して実行してください）"
+        )
+
+    explicit_expected = as_str_list(args.get("expected_workers"))
+    base_workers = known_workers or list(handoff_by_card.keys())
+    expected = list(dict.fromkeys([*base_workers, *explicit_expected]))
 
     issues: list[dict[str, Any]] = []
     worker_checks: list[dict[str, Any]] = []
@@ -998,7 +1064,15 @@ async def _action_verify(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
     if as_flag(args.get("review_with_llm")):
         models, merr = await resolve_models(ctx, args, default_size=2, max_size=4)
         if not models:
-            llm_review = {"error": merr or "利用可能なモデルがありません", "participants": {"requested": 0, "answered": 0}}
+            llm_review = {
+                "verdict": "inconclusive",
+                "error": merr or "利用可能なモデルがありません",
+                "participants": {"requested": 0, "answered": 0},
+            }
+            issues.append({
+                "kind": "llm_review_unavailable",
+                "detail": f"サブモデル査読を実行できませんでした: {merr or '利用可能なモデルがありません'}",
+            })
         else:
             goal_text = as_str(args.get("goal")) or (kanban_snap.get("goal") if kanban_snap.get("found") else sid)
             crit_text = "\n".join(f"- {c}" for c in criteria) or "（明示なし）"
@@ -1039,6 +1113,11 @@ async def _action_verify(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
             }
             if lv == "fail":
                 issues.append({"kind": "llm_review_fail", "detail": "サブモデル査読が fail を返しました（llm_review.votes を確認）"})
+            elif lv != "pass":
+                issues.append({
+                    "kind": "llm_review_inconclusive",
+                    "detail": f"サブモデル査読が pass に達しませんでした（verdict={lv}, answered={answered}/{len(models)}）",
+                })
 
     passed = len(issues) == 0
     gate = "pass" if passed else "fail"
@@ -1056,27 +1135,33 @@ async def _action_verify(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
             lines.append(f"{idx}. [{it['kind']}] {it['detail']}")
         block_reason = "\n".join(lines)
 
-    if record:
+    recorded = False
+    if record and caller_authorized:
         ctx.store.swarm_note_add(
             swarm_id=sid,
-            card_id=_card_id(args),
+            card_id=caller_card,
             role="verifier",
             author=as_str(args.get("author")) or "verifier",
             key="gate",
             kind="gate",
             body={
                 "gate": gate,
+                "authorized": True,
+                "verifier_card": caller_card,
                 "workers_checked": len(worker_checks),
                 "issues": issues,
                 "llm_verdict": (llm_review or {}).get("verdict") if isinstance(llm_review, dict) else None,
             },
         )
+        recorded = True
 
     out: dict[str, Any] = {
         "action": "verify",
         "swarm_id": sid,
         "gate": gate,
         "passed": passed,
+        "caller_authorized": caller_authorized,
+        "recorded": recorded,
         "workers_checked": worker_checks,
         "missing_keys": missing_keys,
         "unresolved_conflicts": merged_bb["unresolved_conflicts"],
@@ -1090,6 +1175,8 @@ async def _action_verify(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
             else "kanban_block(reason=block_reason) で不足作業を明示して停止してください"
         ),
     }
+    if gate_warning:
+        out["gate_warning"] = gate_warning
     if llm_review is not None:
         out["llm_review"] = llm_review
     return out
@@ -1108,6 +1195,15 @@ async def _action_synthesize(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
     merged_bb = _merge_blackboards(kanban_snap if kanban_snap.get("found") else {}, state_bb)
     blockers = _open_blockers(notes)
 
+    known_verifiers: set[str] = set()
+    if kanban_snap.get("found"):
+        vid = as_str((kanban_snap.get("topology") or {}).get("verifier_id")).strip()
+        if vid:
+            known_verifiers.add(vid)
+    for c in registered:
+        if c.get("role") == "verifier" and c.get("card_id"):
+            known_verifiers.add(str(c["card_id"]))
+
     gate_passed = False
     gate_source = "none"
     if kanban_snap.get("found"):
@@ -1117,9 +1213,14 @@ async def _action_synthesize(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
         if ver.get("status") == "done" and str(vmeta.get("gate") or "").lower() == "pass":
             gate_passed = True
             gate_source = "kanban_verifier"
-    gates = [n for n in notes if n.get("kind") == "gate"]
-    if not gate_passed and gates:
-        last_g = gates[-1].get("body") or {}
+    trusted_gates = [
+        n for n in notes
+        if n.get("kind") == "gate"
+        and (n.get("body") or {}).get("authorized", True) is not False
+        and (not known_verifiers or str(n.get("card_id") or "") in known_verifiers)
+    ]
+    if not gate_passed and trusted_gates:
+        last_g = trusted_gates[-1].get("body") or {}
         if str(last_g.get("gate") or "").lower() == "pass":
             gate_passed = True
             gate_source = "state_gate"

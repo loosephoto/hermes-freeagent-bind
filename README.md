@@ -507,7 +507,7 @@ Hermes の **Kanban Swarm v1**（`root` ブラックボード → 並列ワー�
 - **計画・起票（親 / オーケストレータ）**: `freeagent_swarm(action="plan", goal=..., profiles=[...])` で構成案と CLI コマンドを作り、`launch`（`dry_run=true` で事前確認可）で `hermes kanban swarm --json` を起票します。`launch` は既定無効（`FREEAGENT_ALLOW_AGENT=1` または `FREEAGENT_ALLOW_SWARM_LAUNCH=1` で opt-in）で、フェンス環境（`HERMES_DELEGATED_CHILD_CONTEXT` / `HERMES_KANBAN_TASK`）では拒否します。**注意**: 常駐 HTTP をワーカーと共有する構成で起票フラグを有効にすると、ワーカーからも HTTP 経由で `launch` を呼べるようになるため、起票を親だけに絞りたい場合は stdio の親セッションまたは別ポートで設定してください。
 - **並列ワーカーの協調**: 各ワーカーは `freeagent_think(card=<担当カードID>, swarm=<root_id>)` で自分専用の思考台帳に記録し（他ワーカーと競合なし）、共有事項・引き継ぎ・詰まりは `freeagent_swarm(action="post", swarm_id=<root_id>, card=<担当ID>, kind="blackboard"|"handoff"|"finding"|"blocker", ...)` で追記します。`kind="blackboard"` は Hermes root カードへそのまま貼れる `kanban_comment_body`（`[swarm:blackboard] {...}`）を返し、異なるワーカーが同一キーへ異なる値を書いた場合は競合を自動検出します。
 - **横断参照・進捗確認**: `context` で全ワーカーの思考台帳・共有ブラックボード（`kanban.db` と `state.db` のマージ＋未同期キー）・ノート・`traces` 要約を一括取得できます。`status` / `list` で Swarm の現在地と一覧を確認できます。
-- **Verifier ゲート & Synthesizer 統合**: Verifier は `verify` で全ワーカー完了・検証証拠（`evidence.commands` / `criteria`）・未解決ブロッカー・必須キー・ブラックボード競合を決定論で検査し（`review_with_llm=true` で別モデル査読も追加可）、そのまま `kanban_complete(metadata=gate_metadata)` または `kanban_block(reason=block_reason)` に渡せます。Synthesizer は `synthesize` でゲート通過を確認した統合バンドル（任意で `use_llm=true` の下書き）を取得できます。
+- **Verifier ゲート & Synthesizer 統合**: Verifier は `verify(card=<VerifierのカードID>)` で全ワーカー完了・検証証拠（`evidence.commands` / `criteria`）・未解決ブロッカー・必須キー・ブラックボード競合を決定論で検査し（`review_with_llm=true` で別モデル査読も fail-closed で追加可）、そのまま `kanban_complete(metadata=gate_metadata)` または `kanban_block(reason=block_reason)` に渡せます（Verifier 以外のカードや未指定呼び出しではゲート記録と検査緩和を拒否します）。Synthesizer は `synthesize` でゲート通過を確認した統合バンドル（任意で `use_llm=true` の下書き）を取得できます。
 - **Swarm 単位の診断**: `freeagent_diagnose(swarm=<root_id>)` で Swarm 全体およびカード別の呼び出し回数・失敗内訳を集計できます。
 
 ## 🛑 停止・再開する
@@ -578,7 +578,7 @@ PYTHONPATH=src python -m freeagent maintain [--backup] [--vacuum] [--prune-days 
 | `FREEAGENT_ENV_FILE` / `FREEAGENT_KEEP_SESSION_ENV` | 空 | 常駐ランチャが読む追加の env ファイル / セッション env 除去の無効化 |
 | `FREEAGENT_ALLOW_AGENT` | 空 | `freeagent_delegate` と `freeagent_swarm(action="launch")` の有効化（`1` で有効。既定は無効） |
 | `FREEAGENT_ALLOW_SWARM_LAUNCH` | 空 | `freeagent_swarm(action="launch")` のみを単独で有効化（`1` で有効。既定は無効） |
-| `FREEAGENT_KANBAN_DB` | 空 | `freeagent_swarm` が read-only で参照する `kanban.db` パスの明示上書き（省略時は `HERMES_KANBAN_DB` / `HERMES_HOME` から自動解決） |
+| `FREEAGENT_KANBAN_DB` | 空 | `freeagent_swarm` が read-only で参照する `kanban.db` パスの明示上書き（省略時は `HERMES_KANBAN_DB` → `HERMES_KANBAN_BOARD` / `kanban/current` → `default` へ自動解決。不在・アーカイブ済みボードは `default` にフォールバック） |
 | `FREEAGENT_HERMES_BIN` | `hermes` | delegate / swarm launch が起動する Hermes CLI（パス or コマンド） |
 | `FREEAGENT_ADMIT_MODE` | 空 | admit の accept_mode 上書き（off / observe / auto） |
 | `FREEAGENT_BASE_URL` / `FREEAGENT_API_KEY` | `http://127.0.0.1:8645/v1` / 空 | `nous`（Hermes proxy）の接続先とキー。キー未設定時は `LOCALAPPDATA` がある環境で `%LOCALAPPDATA%\hermes\proxy_token` を読む（`FREEAGENT_PROXY_TOKEN_FILE` で差し替え可） |
@@ -623,7 +623,7 @@ src/freeagent/
     runner.py            run_parallel / Coalescer
     httpc.py             UrllibHttp（http.client・to_thread・bounded_connect）
     util.py
-tests/                   179 テスト（FakeHttp・実 stdio サブプロセス往復・HTTP ガード・セッション分離・Swarm・kanban_ro・保守）
+tests/                   184 テスト（FakeHttp・実 stdio サブプロセス往復・HTTP ガード・セッション分離・Swarm・kanban_ro・保守）
 scripts/check.py         compileall + 全テスト
 scripts/windows/
   run_server.pyw         常駐サーバー起動（pythonw・env 読み込み・セッション env 除去・ログ）
@@ -632,7 +632,7 @@ scripts/windows/
 ```
 
 - CI（GitHub Actions）は ubuntu-latest / windows-latest × Python 3.11〜3.13 で `pip install -e .` → `python scripts/check.py` を実行します。
-- 実測（2026-12-22・開発環境）: テスト 179 件緑（約 11.3 秒）。`tools/list` は 14 ツール・17,043 文字（description 合計 2,045 文字）。追加 24 ソース中 20 本で実データの引用を確認。zenodo は接続予算の共有で 25 秒期限切れ → 1.39 秒（英語）/ 2.51 秒（日本語）で 3 件取得。既定ソースは wikipedia 0.86 / crossref 2.32 / openalex 1.75 / github 0.38 / mdn 0.47 / zenodo 1.50 秒（各 2 件）。
+- 実測（2026-12-22・開発環境）: テスト 184 件緑（約 13.5 秒）。`tools/list` は 14 ツール・17,043 文字（compact JSON・description 合計 2,045 文字）。追加 24 ソース中 20 本で実データの引用を確認。zenodo は接続予算の共有で 25 秒期限切れ → 1.39 秒（英語）/ 2.51 秒（日本語）で 3 件取得。既定ソースは wikipedia 0.86 / crossref 2.32 / openalex 1.75 / github 0.38 / mdn 0.47 / zenodo 1.50 秒（各 2 件）。
 
 ## 📄 ライセンス
 

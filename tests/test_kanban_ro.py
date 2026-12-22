@@ -136,6 +136,30 @@ class KanbanRoTest(unittest.TestCase):
         self.assertEqual(err4, "")
         self.assertEqual(p4, Path(pinned))
 
+        # M-2: stale current / archived board は default へフォールバックし、active board のみ採用
+        cur_dir = Path(self.tmp) / "kanban"
+        cur_dir.mkdir(parents=True, exist_ok=True)
+        (cur_dir / "current").write_text("ghost-board\n", encoding="utf-8")
+        p_stale, err_stale = kro.resolve_kanban_db({"HERMES_HOME": self.tmp})
+        self.assertEqual(err_stale, "")
+        self.assertEqual(p_stale, Path(self.tmp) / "kanban.db")
+
+        arch_dir = cur_dir / "boards" / "old-board"
+        arch_dir.mkdir(parents=True, exist_ok=True)
+        (arch_dir / "board.json").write_text(json.dumps({"archived": True}), encoding="utf-8")
+        (cur_dir / "current").write_text("old-board\n", encoding="utf-8")
+        p_arch, err_arch = kro.resolve_kanban_db({"HERMES_HOME": self.tmp, "HERMES_KANBAN_BOARD": "old-board"})
+        self.assertEqual(err_arch, "")
+        self.assertEqual(p_arch, Path(self.tmp) / "kanban.db")
+
+        live_dir = cur_dir / "boards" / "live-board"
+        live_dir.mkdir(parents=True, exist_ok=True)
+        (live_dir / "board.json").write_text(json.dumps({"archived": False}), encoding="utf-8")
+        (cur_dir / "current").write_text("live-board\n", encoding="utf-8")
+        p_live, err_live = kro.resolve_kanban_db({"HERMES_HOME": self.tmp})
+        self.assertEqual(err_live, "")
+        self.assertEqual(p_live, live_dir / "kanban.db")
+
     def test_open_ro_refuses_writes_and_missing_files(self) -> None:
         missing = Path(self.tmp) / "nope.db"
         with self.assertRaises(FileNotFoundError):

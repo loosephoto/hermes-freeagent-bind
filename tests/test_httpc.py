@@ -33,8 +33,15 @@ class _Handler(BaseHTTPRequestHandler):
         elif self.path == "/redirect":
             self._send(302, b"", extra={"Location": "/json?from=redirect"})
         elif self.path == "/headers":
-            self._send(200, json.dumps({"ua": self.headers.get("User-Agent"),
-                                        "ae": self.headers.get("Accept-Encoding")}).encode())
+            self._send(200, json.dumps({
+                "ua": self.headers.get("User-Agent"),
+                "ae": self.headers.get("Accept-Encoding"),
+                "auth": self.headers.get("Authorization"),
+                "cookie": self.headers.get("Cookie"),
+            }).encode())
+        elif self.path.startswith("/redir-to?url="):
+            target = self.path.split("/redir-to?url=", 1)[1]
+            self._send(302, b"", extra={"Location": target})
         else:
             self._send(404, b'{"error": "nf"}')
 
@@ -84,6 +91,21 @@ class UrllibHttpTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(hdrs["ae"], "identity")
             st5, _ = await http.get_text(srv.url + "/missing")
             self.assertEqual(st5, 404)
+
+    async def test_redirect_strips_sensitive_headers_cross_origin_only(self) -> None:
+        with _Server() as srv1, _Server() as srv2:
+            http = UrllibHttp(connect_timeout=2.0)
+            hdr = {"Authorization": "Bearer secret-tok", "Cookie": "sid=abc"}
+            # 同一オリジン（同一ホスト・同一ポート）リダイレクトでは保持
+            st_same, body_same = await http.get_json(srv1.url + f"/redir-to?url={srv1.url}/headers", headers=hdr)
+            self.assertEqual(st_same, 200)
+            self.assertEqual(body_same["auth"], "Bearer secret-tok")
+            self.assertEqual(body_same["cookie"], "sid=abc")
+            # 別オリジン（別ポート / 別ホスト）リダイレクトでは Authorization / Cookie を除去
+            st_cross, body_cross = await http.get_json(srv1.url + f"/redir-to?url={srv2.url}/headers", headers=hdr)
+            self.assertEqual(st_cross, 200)
+            self.assertIsNone(body_cross["auth"])
+            self.assertIsNone(body_cross["cookie"])
 
     async def test_read_timeout_raises_timeout_error(self) -> None:
         with _Server() as srv:

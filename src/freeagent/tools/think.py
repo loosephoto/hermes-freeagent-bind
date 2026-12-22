@@ -309,13 +309,13 @@ _VERDICT_TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.IGNORECASE,
     )),
     ("refuted", re.compile(
-        r"^(?:反証|不支持|否定|矛盾|支持しない|支持できない|refuted\b|unsupported\b)"
+        r"^(?:反証|不支持|否定|矛盾|支持しない|支持できない|支持できません|支持しません|支持されない|支持されず|支持していない|支持してない|支持ではない|refuted\b|unsupported\b)"
         r"(?!\s*[/／|｜]\s*(?:支持|未確定|supported\b|inconclusive\b))",
         re.IGNORECASE,
     )),
     ("supported", re.compile(
         r"^(?:支持|肯定|supported\b)"
-        r"(?!しない|できない|せず|し得|し難|\s*[/／|｜]\s*(?:反証|不支持|未確定|refuted\b|unsupported\b|inconclusive\b))",
+        r"(?!しない|できない|できません|しません|されない|されず|していない|してない|ではない|じゃない|せず|し得|し難|\s*[/／|｜]\s*(?:反証|不支持|未確定|refuted\b|unsupported\b|inconclusive\b))",
         re.IGNORECASE,
     )),
 )

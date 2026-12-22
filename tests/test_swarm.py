@@ -223,10 +223,12 @@ class SwarmToolTest(unittest.IsolatedAsyncioTestCase):
         await tool_swarm({"action": "post", "swarm_id": "t_root", "card": "t_w1", "kind": "blackboard", "key": "k", "value": 1}, self.ctx)
         await tool_swarm({"action": "post", "swarm_id": "t_root", "card": "t_w2", "kind": "blackboard", "key": "k", "value": 2}, self.ctx)
         v_fail = await tool_swarm({
-            "action": "verify", "swarm_id": "t_root", "required_keys": ["rpo_target", "missing_key"],
+            "action": "verify", "swarm_id": "t_root", "card": "t_ver", "required_keys": ["rpo_target", "missing_key"],
         }, self.ctx)
         self.assertFalse(v_fail["passed"])
         self.assertEqual(v_fail["gate"], "fail")
+        self.assertTrue(v_fail["caller_authorized"])
+        self.assertTrue(v_fail["recorded"])
         kinds = {it["kind"] for it in v_fail["issues"]}
         self.assertIn("missing_blackboard_key", kinds)
         self.assertIn("blackboard_conflict", kinds)
@@ -247,11 +249,13 @@ class SwarmToolTest(unittest.IsolatedAsyncioTestCase):
         self.http.routes = [("GET", "/models", 200, CATALOG),
                             ("POST", "/chat/completions", 200, openai_ok("判定: pass\n全項目に検証コマンドがあり矛盾なし。"))]
         v_pass = await tool_swarm({
-            "action": "verify", "swarm_id": "t_root", "required_keys": ["rpo_target", "missing_key"],
+            "action": "verify", "swarm_id": "t_root", "card": "t_ver", "required_keys": ["rpo_target", "missing_key"],
             "review_with_llm": True, "size": 1,
         }, self.ctx)
         self.assertTrue(v_pass["passed"])
         self.assertEqual(v_pass["gate"], "pass")
+        self.assertTrue(v_pass["caller_authorized"])
+        self.assertTrue(v_pass["recorded"])
         self.assertEqual(v_pass["gate_metadata"]["gate"], "pass")
         self.assertEqual(v_pass["llm_review"]["verdict"], "pass")
         self.assertIn("gate=pass", render("freeagent_swarm", v_pass))
@@ -264,6 +268,113 @@ class SwarmToolTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(s_ok["gate_source"], "state_gate")
         self.assertIn("RPO 30秒", s_ok["draft"])
         self.assertIn("gate_passed=True", render("freeagent_swarm", s_ok))
+
+    async def test_verify_caller_binding_prevents_worker_forging_gate(self) -> None:
+        db = Path(self.tmp) / "kanban.db"
+        _seed_swarm_db(db, worker_statuses=("done", "running"))
+        self.ctx.env["FREEAGENT_KANBAN_DB"] = str(db)
+
+        # Worker t_w1 が expected_workers を縮小＋require_evidence=False でゲート偽造を試みても拒否される
+        forged = await tool_swarm({
+            "action": "verify", "swarm_id": "t_root", "card": "t_w1",
+            "expected_workers": ["t_w1"], "require_evidence": False,
+        }, self.ctx)
+        self.assertFalse(forged["caller_authorized"])
+        self.assertFalse(forged["recorded"])
+        self.assertFalse(forged["passed"])  # t_w2 が強制的に含まれるため未完了で fail
+        self.assertEqual({w["card_id"] for w in forged["workers_checked"]}, {"t_w1", "t_w2"})
+        self.assertIn("gate_warning", forged)
+
+        # card を省略して Verifier が存在する Swarm のゲート記録を試みても記録されない
+        anon = await tool_swarm({"action": "verify", "swarm_id": "t_root"}, self.ctx)
+        self.assertFalse(anon["caller_authorized"])
+        self.assertFalse(anon["recorded"])
+
+        # synthesize も未承認状態のまま
+        syn = await tool_swarm({"action": "synthesize", "swarm_id": "t_root"}, self.ctx)
+        self.assertFalse(syn["gate_passed"])
+
+    async def test_verify_llm_japanese_verdict_and_fail_closed(self) -> None:
+        from freeagent.tools.swarm import _parse_gate_verdict
+        self.assertEqual(_parse_gate_verdict("判定: 不合格です\n根拠不足"), "fail")
+        self.assertEqual(_parse_gate_verdict("判定: 失敗しました"), "fail")
+        self.assertEqual(_parse_gate_verdict("判定: 合格しません"), "fail")
+        self.assertEqual(_parse_gate_verdict("判定: 承認できません"), "fail")
+        self.assertEqual(_parse_gate_verdict("判定: 合格です"), "pass")
+        self.assertEqual(_parse_gate_verdict("判定: 承認します"), "pass")
+        self.assertEqual(_parse_gate_verdict("判定: 未確定です"), "inconclusive")
+
+        db = Path(self.tmp) / "kanban.db"
+        _seed_swarm_db(db, worker_statuses=("done", "done"))
+        self.ctx.env["FREEAGENT_KANBAN_DB"] = str(db)
+
+        # 日本語の不合格応答は fail になる
+        self.http.routes = [("GET", "/models", 200, CATALOG),
+                            ("POST", "/chat/completions", 200, openai_ok("判定: 不合格です\nテスト未確認。"))]
+        v_ja = await tool_swarm({
+            "action": "verify", "swarm_id": "t_root", "card": "t_ver", "review_with_llm": True, "size": 1,
+        }, self.ctx)
+        self.assertFalse(v_ja["passed"])
+        self.assertEqual(v_ja["llm_review"]["verdict"], "fail")
+        self.assertIn("llm_review_fail", {it["kind"] for it in v_ja["issues"]})
+
+        # 全モデル 500 障害時は fail-closed（inconclusive で fail）になる
+        self.http.routes = [("GET", "/models", 200, CATALOG),
+                            ("POST", "/chat/completions", 500, {"error": "down"})]
+        v_err = await tool_swarm({
+            "action": "verify", "swarm_id": "t_root", "card": "t_ver", "review_with_llm": True, "size": 1,
+        }, self.ctx)
+        self.assertFalse(v_err["passed"])
+        self.assertEqual(v_err["llm_review"]["verdict"], "inconclusive")
+        self.assertIn("llm_review_inconclusive", {it["kind"] for it in v_err["issues"]})
+
+    async def test_post_role_preserved_workers_done_colon_title_blocker_and_handoff_dict(self) -> None:
+        # Low-4: dict worker の title に ':' が含まれると拒否される
+        bad_plan = await tool_swarm({
+            "action": "plan", "goal": "audit",
+            "workers": [{"profile": "default", "title": "Audit C:/repo"}],
+        }, self.ctx)
+        self.assertIn("error", bad_plan)
+
+        # M-1: verifier ロール登録後に role 省略で post しても verifier が worker に上書きされない
+        await tool_swarm({"action": "post", "swarm_id": "t_m1", "card": "t_w1", "role": "worker",
+                          "kind": "handoff", "summary": "w1 done",
+                          "evidence": {"commands": [{"cmd": "pytest", "result": "pass"}]}}, self.ctx)
+        await tool_swarm({"action": "post", "swarm_id": "t_m1", "card": "t_ver", "role": "verifier",
+                          "kind": "note", "summary": "init"}, self.ctx)
+        await tool_swarm({"action": "post", "swarm_id": "t_m1", "card": "t_ver",
+                          "kind": "handoff", "value": {"checked": 1},
+                          "evidence": {"commands": [{"cmd": "check", "result": "pass"}]}}, self.ctx)
+        cards = {c["card_id"]: c["role"] for c in self.ctx.store.swarm_cards("t_m1")}
+        self.assertEqual(cards["t_ver"], "verifier")
+        self.ctx.env["HERMES_HOME"] = self.tmp  # state_only
+        st = await tool_swarm({"action": "status", "swarm_id": "t_m1"}, self.ctx)
+        self.assertEqual(st["progress"]["workers_done"], 1)
+        self.assertEqual(st["progress"]["workers_total"], 1)
+
+        # Low-3: summary なし dict value の handoff が JSON 化されて summary に残る
+        ctx_out = await tool_swarm({"action": "context", "swarm_id": "t_m1"}, self.ctx)
+        ver_ho = [h for h in ctx_out["handoffs"] if h["card_id"] == "t_ver"][-1]
+        self.assertIn('"checked": 1', ver_ho["body"]["summary"])
+        self.assertEqual(ver_ho["body"]["value"], {"checked": 1})
+
+        # Low-6: 証拠なし handoff では既存ブロッカーが解決扱いにならない
+        await tool_swarm({"action": "post", "swarm_id": "t_blk", "card": "t_w1", "kind": "blocker", "reason": "need env"}, self.ctx)
+        await tool_swarm({"action": "post", "swarm_id": "t_blk", "card": "t_w1", "kind": "handoff", "summary": "no evidence"}, self.ctx)
+        st_b1 = await tool_swarm({"action": "status", "swarm_id": "t_blk"}, self.ctx)
+        self.assertEqual(len(st_b1["open_blockers"]), 1)
+
+        # Low-2: 多数の note が積まれても context(limit=5) が古い未解決ブロッカーを落とさない
+        for i in range(10):
+            await tool_swarm({"action": "post", "swarm_id": "t_blk", "card": "t_w1", "kind": "note", "summary": f"n{i}"}, self.ctx)
+        ctx_b = await tool_swarm({"action": "context", "swarm_id": "t_blk", "limit": 5}, self.ctx)
+        self.assertEqual(len(ctx_b["open_blockers"]), 1)
+
+        # 証拠付き pass handoff でようやくブロッカーが解消される
+        await tool_swarm({"action": "post", "swarm_id": "t_blk", "card": "t_w1", "kind": "handoff",
+                          "summary": "verified", "evidence": {"commands": [{"cmd": "ok", "result": "pass"}]}}, self.ctx)
+        st_b2 = await tool_swarm({"action": "status", "swarm_id": "t_blk"}, self.ctx)
+        self.assertEqual(len(st_b2["open_blockers"]), 0)
 
     async def test_verify_detects_missing_or_failed_evidence(self) -> None:
         await tool_swarm({

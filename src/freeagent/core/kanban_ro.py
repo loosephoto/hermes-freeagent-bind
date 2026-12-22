@@ -47,6 +47,23 @@ def _validate_slug(slug: str) -> str | None:
     return None
 
 
+def _board_usable(home: Path, slug: str) -> bool:
+    """ボードが存在しアーカイブ済みでないかを返す（Hermes get_current_board 互換）。"""
+    if slug == "default":
+        return True
+    bdir = home / "kanban" / "boards" / slug
+    meta_path = bdir / "board.json"
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8-sig"))
+            if isinstance(meta, dict) and meta.get("archived"):
+                return False
+            return True
+        except Exception:
+            return False
+    return (bdir / "kanban.db").is_file()
+
+
 def resolve_kanban_db(
     env: Mapping[str, str],
     *,
@@ -77,14 +94,18 @@ def resolve_kanban_db(
     if slug is None:
         env_board = str(env.get("HERMES_KANBAN_BOARD") or "").strip()
         if env_board:
-            slug = _validate_slug(env_board)
+            cand = _validate_slug(env_board)
+            if cand and _board_usable(home, cand):
+                slug = cand
     if slug is None:
         cur_file = home / "kanban" / "current"
         if cur_file.is_file():
             try:
                 raw = cur_file.read_text(encoding="utf-8-sig").strip()
                 if raw:
-                    slug = _validate_slug(raw)
+                    cand = _validate_slug(raw)
+                    if cand and _board_usable(home, cand):
+                        slug = cand
             except OSError:
                 slug = None
     if not slug or slug == "default":
