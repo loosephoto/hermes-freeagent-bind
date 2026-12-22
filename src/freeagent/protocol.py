@@ -29,7 +29,16 @@ class MCPServer:
         self.ctx = ctx
         self.name = name
         self.version = version
-        self._active: dict[Any, asyncio.Task[Any]] = {}
+        self._active: dict[tuple[str, Any], asyncio.Task[Any]] = {}
+
+    def cancel_session(self, session_id: str) -> int:
+        """指定セッションに紐づく実行中リクエストだけをキャンセルする。"""
+        count = 0
+        for (sid, _mid), task in list(self._active.items()):
+            if sid == session_id and not task.done():
+                task.cancel()
+                count += 1
+        return count
 
     # -- tools/list -----------------------------------------------------
     def tools_list(self) -> dict[str, Any]:
@@ -60,8 +69,17 @@ class MCPServer:
         loop = asyncio.get_running_loop()
         budget = self.ctx.settings.call_budget_s
         deadline = (loop.time() + budget) if budget > 0 else None
+        card = str(args.get("card") or args.get("card_id") or "").strip()
+        swarm = str(args.get("swarm") or args.get("swarm_id") or args.get("root_id") or "").strip()
+        if card and not swarm:
+            try:
+                hit = self.ctx.store.swarm_for_card(card)
+                if hit and hit.get("swarm_id"):
+                    swarm = str(hit["swarm_id"])
+            except Exception:  # noqa: BLE001
+                pass
         scope = CallScope(run_id=new_run_id(), tool=tool.name, deadline=deadline, progress=sink,
-                          extra={"coalescer": Coalescer()})
+                          swarm=swarm, card=card, extra={"coalescer": Coalescer()})
         with use_scope(scope):
             try:
                 if deadline is not None:
@@ -93,7 +111,7 @@ class MCPServer:
         return {"content": [{"type": "text", "text": text}], "structuredContent": data, "isError": is_error}
 
     # -- メッセージ全体 --------------------------------------------------
-    async def handle(self, msg: Any, emit: Emit) -> dict[str, Any] | None:
+    async def handle(self, msg: Any, emit: Emit, session_id: str = "") -> dict[str, Any] | None:
         if not isinstance(msg, dict):
             return _error(None, -32600, "Invalid Request")
         method = msg.get("method")
@@ -106,7 +124,7 @@ class MCPServer:
         if not has_id:
             if method == "notifications/cancelled":
                 rid = params.get("requestId")
-                task = self._active.get(rid)
+                task = self._active.get((session_id, rid))
                 if task is not None and not task.done():
                     task.cancel()
             return None
@@ -133,15 +151,17 @@ class MCPServer:
             return {"jsonrpc": "2.0", "id": mid, "result": {"prompts": []}}
         return _error(mid, -32601, f"Method not found: {method}")
 
-    async def handle_request(self, msg: dict[str, Any], emit: Emit) -> dict[str, Any] | None:
-        """リクエストをタスクとして登録し、notifications/cancelled で止められるようにする。"""
+    async def handle_request(self, msg: dict[str, Any], emit: Emit, session_id: str = "") -> dict[str, Any] | None:
+        """リクエストをセッション単位で登録し、notifications/cancelled で他セッションと衝突せず止められるようにする。"""
         mid = msg.get("id") if isinstance(msg, dict) else None
         if mid is None:
-            return await self.handle(msg, emit)
+            return await self.handle(msg, emit, session_id=session_id)
+        key = (session_id, mid)
         task = asyncio.current_task()
         if task is not None:
-            self._active[mid] = task
+            self._active[key] = task
         try:
-            return await self.handle(msg, emit)
+            return await self.handle(msg, emit, session_id=session_id)
         finally:
-            self._active.pop(mid, None)
+            if self._active.get(key) is task:
+                self._active.pop(key, None)

@@ -40,8 +40,9 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(init2["result"]["protocolVersion"], "2025-06-18")
         tl = await self.server.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}, self.emit)
         names = [t["name"] for t in tl["result"]["tools"]]
-        self.assertEqual(len(names), 13)
+        self.assertEqual(len(names), 14)
         self.assertIn("freeagent_think", names)
+        self.assertIn("freeagent_swarm", names)
         self.assertTrue(all(t["description"] and t["inputSchema"]["type"] == "object" for t in tl["result"]["tools"]))
 
     async def test_unknown_method_and_tool(self) -> None:
@@ -122,7 +123,7 @@ class ProtocolTest(unittest.IsolatedAsyncioTestCase):
             proc.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
             await proc.stdin.drain()
             r2 = await rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-            self.assertEqual(len(r2["result"]["tools"]), 13)
+            self.assertEqual(len(r2["result"]["tools"]), 14)
             r3 = await rpc({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                             "params": {"name": "freeagent_diagnose", "arguments": {"days": 1}}})
             self.assertFalse(r3["result"]["isError"])

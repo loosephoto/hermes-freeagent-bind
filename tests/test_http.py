@@ -62,7 +62,7 @@ class HttpTest(unittest.IsolatedAsyncioTestCase):
                                                     {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                                                     {"Mcp-Session-Id": sid})
         self.assertEqual(status2, 200)
-        self.assertEqual(len(json.loads(body2)["result"]["tools"]), 13)
+        self.assertEqual(len(json.loads(body2)["result"]["tools"]), 14)
 
     async def test_notification_gets_202(self) -> None:
         status, sid, _ = await asyncio.to_thread(_post, self.port, {
@@ -81,7 +81,7 @@ class HttpTest(unittest.IsolatedAsyncioTestCase):
             {"Mcp-Session-Id": "stale-session-abc"})
         self.assertEqual(status, 200)
         self.assertEqual(resp_sid, "stale-session-abc")
-        self.assertEqual(len(json.loads(body)["result"]["tools"]), 13)
+        self.assertEqual(len(json.loads(body)["result"]["tools"]), 14)
         self.assertIn("stale-session-abc", self.transport.sessions)
 
     async def test_origin_and_host_guard(self) -> None:
@@ -119,7 +119,7 @@ class HttpTest(unittest.IsolatedAsyncioTestCase):
         data = json.loads(body)
         self.assertTrue(data["ok"])
         self.assertEqual(data["name"], "hermes-freeagent-bind")
-        self.assertEqual(data["tools"], 13)
+        self.assertEqual(data["tools"], 14)
         self.assertIsInstance(data["pid"], int)
         self.assertEqual(data["port"], self.port)
         self.assertGreaterEqual(data["uptime_s"], 0)
@@ -132,6 +132,75 @@ class HttpTest(unittest.IsolatedAsyncioTestCase):
         st4, _, body4 = await asyncio.to_thread(_get, self.port, "/healthz", None, "HEAD")
         self.assertEqual(st4, 200)
         self.assertEqual(body4, "")
+
+    async def test_session_scoped_cancel_does_not_hit_other_session(self) -> None:
+        from freeagent.tools import TOOLS
+        tool = TOOLS["freeagent_diagnose"]
+        started = {"s1": asyncio.Event(), "s2": asyncio.Event()}
+        release = asyncio.Event()
+        orig = tool.handler
+
+        async def slow(args, ctx):
+            tag = args.get("run", "")
+            if tag in started:
+                started[tag].set()
+            await release.wait()
+            return {"window_days": 7, "filters": {}, "total": 0, "errors": 0, "by_error_class": {},
+                    "by_model": {}, "latency_ms": {"p50": None, "p90": None, "max": None},
+                    "recent_failures": [], "advice": {"kind": "no_data", "advice": "ok"}}
+
+        object.__setattr__(tool, "handler", slow)
+        try:
+            async def noop(_m):
+                return None
+
+            t1 = asyncio.create_task(self.server.handle_request(
+                {"jsonrpc": "2.0", "id": 99, "method": "tools/call",
+                 "params": {"name": "freeagent_diagnose", "arguments": {"run": "s1"}}},
+                noop, session_id="sess-A"))
+            t2 = asyncio.create_task(self.server.handle_request(
+                {"jsonrpc": "2.0", "id": 99, "method": "tools/call",
+                 "params": {"name": "freeagent_diagnose", "arguments": {"run": "s2"}}},
+                noop, session_id="sess-B"))
+            await asyncio.wait_for(asyncio.gather(started["s1"].wait(), started["s2"].wait()), 3.0)
+            # sess-A の id=99 だけキャンセルしても sess-B の id=99 は生き残る
+            await self.server.handle_request(
+                {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 99}},
+                noop, session_id="sess-A")
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(t1, 3.0)
+            release.set()
+            r2 = await asyncio.wait_for(t2, 3.0)
+            self.assertFalse(r2["result"]["isError"])
+        finally:
+            object.__setattr__(tool, "handler", orig)
+
+    async def test_delete_closes_sse_and_removes_session(self) -> None:
+        _, sid, _ = await asyncio.to_thread(_post, self.port, {
+            "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        self.addCleanup(writer.close)
+        crlf = "\x0d\x0a"
+        writer.write((f"GET /mcp HTTP/1.1{crlf}Host: 127.0.0.1:{self.port}{crlf}Mcp-Session-Id: {sid}{crlf}{crlf}").encode())
+        await writer.drain()
+        header = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 3.0)
+        self.assertIn(b"200 OK", header)
+        st, _, _ = await asyncio.to_thread(_get, self.port, "/mcp", {"Mcp-Session-Id": sid}, "DELETE")
+        self.assertEqual(st, 204)
+        self.assertNotIn(sid, self.transport.sessions)
+        eof = await asyncio.wait_for(reader.read(64), 3.0)
+        self.assertEqual(eof, b"")
+
+    async def test_session_ttl_sweep(self) -> None:
+        now = [1000.0]
+        self.ctx.clock = lambda: now[0]
+        _, sid, _ = await asyncio.to_thread(_post, self.port, {
+            "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+        self.assertIn(sid, self.transport.sessions)
+        now[0] = 1000.0 + self.ctx.settings.http_session_ttl_s + 5.0
+        swept = self.transport.sweep_sessions()
+        self.assertEqual(swept, 1)
+        self.assertNotIn(sid, self.transport.sessions)
 
 
 class HttpTokenTest(unittest.IsolatedAsyncioTestCase):

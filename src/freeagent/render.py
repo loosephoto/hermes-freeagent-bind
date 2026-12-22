@@ -182,10 +182,14 @@ def _models(d: dict[str, Any]) -> str:
 def _diagnose(d: dict[str, Any]) -> str:
     if d.get("error"):
         return _err(d)
-    lines = [f"diagnose（{d.get('window_days')} 日）: 呼び出し {d.get('total')} / 失敗 {d.get('errors')}"
+    scope_tags = [f"{k}={d[k]}" for k in ("swarm", "card", "run") if d.get(k)]
+    tag_s = (" / " + " ".join(scope_tags)) if scope_tags else ""
+    lines = [f"diagnose（{d.get('window_days')} 日{tag_s}）: 呼び出し {d.get('total')} / 失敗 {d.get('errors')}"
              f" / p50 {d.get('latency_ms', {}).get('p50')} ms / p90 {d.get('latency_ms', {}).get('p90')} ms"]
     if d.get("by_error_class"):
         lines.append("エラー内訳: " + ", ".join(f"{k}={v}" for k, v in d["by_error_class"].items()))
+    if d.get("by_card"):
+        lines.append("カード別: " + ", ".join(f"{k}({v['calls']}回/失敗{v['fails']})" for k, v in list(d["by_card"].items())[:8]))
     best = d.get("advice") or {}
     lines.append(f"助言[{best.get('kind')}]: {best.get('advice')}")
     for f in d.get("recent_failures") or []:
@@ -290,12 +294,87 @@ def _admit(d: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _swarm(d: dict[str, Any]) -> str:
+    if d.get("error"):
+        return _err(d)
+    act = d.get("action") or "status"
+    if act == "plan":
+        lines = [f"swarm plan: {truncate(as_str(d.get('goal')), 120)}（ワーカー {len(d.get('workers') or [])} / verifier={d.get('verifier')} / synthesizer={d.get('synthesizer')}）"]
+        for w in d.get("workers") or []:
+            sk = f" [{','.join(w['skills'])}]" if w.get("skills") else ""
+            lines.append(f"  • {w.get('profile')}: {w.get('title')}{sk}")
+        lines.append(f"CLI: {truncate(as_str(d.get('cli_command')), 300)}")
+        return "\n".join(lines)
+    if act == "launch":
+        if d.get("dry_run"):
+            return f"swarm launch (dry_run): {truncate(as_str(d.get('cli_command')), 300)}"
+        lines = [
+            f"swarm launch: root={d.get('root_id')}（{d.get('elapsed_s', 0)} 秒）",
+            f"  workers: {', '.join(d.get('worker_ids') or [])}",
+            f"  verifier: {d.get('verifier_id')} / synthesizer: {d.get('synthesizer_id')}",
+        ]
+        if d.get("next_step"):
+            lines.append(f"  ℹ️ {d['next_step']}")
+        return "\n".join(lines)
+    if act == "post":
+        n = d.get("note") or {}
+        lines = [f"swarm post [{d.get('swarm_id')}]: #{n.get('id')} {n.get('kind')} ({n.get('role')}/{n.get('card_id') or '-'})"]
+        if n.get("key"):
+            lines.append(f"  key={n['key']}")
+        if d.get("kanban_comment_body"):
+            lines.append(f"  comment: {truncate(as_str(d['kanban_comment_body']), 240)}")
+        if d.get("blackboard_conflicts"):
+            lines.append(f"  ⚠️ 未解決ブラックボード競合: {len(d['blackboard_conflicts'])} 件")
+        return "\n".join(lines)
+    if act == "list":
+        lines = [f"swarm list: {d.get('count', 0)} 件"]
+        for s in (d.get("swarms") or [])[:15]:
+            prog = f"{s.get('workers_done', 0)}/{s.get('workers_total', 0)}" if "workers_total" in s else "-"
+            lines.append(f"  • {s.get('swarm_id')} [{s.get('stage')}] workers={prog} {truncate(as_str(s.get('goal') or s.get('title')), 80)}")
+        return "\n".join(lines)
+    if act == "verify":
+        lines = [f"swarm verify [{d.get('swarm_id')}]: gate={d.get('gate')}（検査ワーカー {len(d.get('workers_checked') or [])} 件 / 指摘 {len(d.get('issues') or [])} 件）"]
+        for it in (d.get("issues") or [])[:10]:
+            lines.append(f"  ✗ [{it.get('kind')}] {truncate(as_str(it.get('detail')), 180)}")
+        lr = d.get("llm_review")
+        if isinstance(lr, dict):
+            if lr.get("error"):
+                lines.append(f"  LLM 査読: 失敗 {lr['error']}")
+            else:
+                p = lr.get("participants") or {}
+                lines.append(f"  LLM 査読: verdict={lr.get('verdict')}（回答 {p.get('answered', 0)}/{p.get('requested', 0)}）")
+        if d.get("next_step"):
+            lines.append(f"  ℹ️ {d['next_step']}")
+        return "\n".join(lines)
+    if act == "synthesize":
+        lines = [f"swarm synthesize [{d.get('swarm_id')}]: gate_passed={d.get('gate_passed')} ({d.get('gate_source')}) / ワーカー {len(d.get('worker_outputs') or [])} 件"]
+        if d.get("warning"):
+            lines.append(f"  ⚠️ {d['warning']}")
+        if d.get("draft"):
+            lines.append(truncate(as_str(d["draft"]), 1500))
+        elif d.get("draft_error"):
+            lines.append(f"  ✗ 下書き生成失敗: {d['draft_error']}")
+        return "\n".join(lines)
+    # status / context
+    prog = d.get("progress") or (d.get("kanban") or {}).get("progress") or {}
+    lines = [f"swarm {act} [{d.get('swarm_id')}]: stage={d.get('stage')} / workers={prog.get('workers_done', 0)}/{prog.get('workers_total', 0)}"]
+    if d.get("open_blockers"):
+        lines.append(f"  ⚠️ 未解決ブロッカー: {len(d['open_blockers'])} 件")
+    conflicts = d.get("unresolved_conflicts") or (d.get("blackboard") or {}).get("unresolved_conflicts") or []
+    if conflicts:
+        lines.append(f"  ⚠️ 未解決ブラックボード競合: {len(conflicts)} 件")
+    tr = d.get("traces") or {}
+    if tr.get("total_calls"):
+        lines.append(f"  traces: {tr['total_calls']} 回 / 失敗 {tr.get('errors', 0)} 回")
+    return "\n".join(lines)
+
+
 _RENDERERS = {
     "freeagent_think": _think, "freeagent_ask": _ask, "freeagent_panel": _panel, "freeagent_map": _map,
     "freeagent_fanout": _fanout, "freeagent_lookup": _lookup, "freeagent_grounded": _grounded,
     "freeagent_models": _models, "freeagent_diagnose": _diagnose,
     "freeagent_consult": _consult, "freeagent_agent": _agent, "freeagent_delegate": _delegate,
-    "freeagent_admit": _admit,
+    "freeagent_admit": _admit, "freeagent_swarm": _swarm,
 }
 
 

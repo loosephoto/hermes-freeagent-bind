@@ -106,13 +106,15 @@ async def tool_models(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
 
 _DIAG_DESC = (
     "観測 traces（SQLite）を集計し、エラー内訳・遅いモデル・直近の失敗と決定論の助言を返す（モデル 0 回）。"
-    "窓は days（既定 7）、kind / model / run で絞る。"
+    "窓は days（既定 7）、kind / model / run / swarm / card で絞る。"
 )
 _DIAG_SCHEMA = schema({
     "days": I("集計する窓（日・既定 7・1〜90）"),
-    "kind": S("呼び出し種別で絞る（ask / panel / fanout / map / think など）"),
+    "kind": S("呼び出し種別で絞る（ask / panel / fanout / map / think / swarm など）"),
     "model": S("provider/model の部分一致で絞る"),
     "run": S("呼び出し単位の ID（r…）で絞る"),
+    "swarm": S("KANBAN Swarm の root_id で絞る"),
+    "card": S("KANBAN カード ID で絞る"),
     "limit": I("上位の失敗・遅いモデルの件数（既定 5・1〜20）"),
 }, required=[])
 
@@ -144,27 +146,39 @@ async def tool_diagnose(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
     kind = as_str(args.get("kind")).strip()
     model = as_str(args.get("model")).strip()
     run = as_str(args.get("run")).strip()
+    swarm = as_str(args.get("swarm") or args.get("swarm_id") or args.get("root_id")).strip()
+    card = as_str(args.get("card") or args.get("card_id")).strip()
     limit = as_int(args.get("limit"), 5, 1, 20)
     since = ctx.clock() - days * 86400
-    rows = ctx.store.traces_since(since, kind=kind, model=model, run=run, limit=5000)
+    rows = ctx.store.traces_since(since, kind=kind, model=model, run=run, card=card, swarm=swarm, limit=5000)
     errors = [r for r in rows if r.get("status") == "error"]
     by_class = Counter(str(r.get("error_class") or "other") for r in errors)
     by_model: dict[str, dict[str, Any]] = {}
+    by_card: dict[str, dict[str, Any]] = {}
     for r in rows:
         ref = f"{r.get('provider', '')}/{r.get('model', '')}"
         st = by_model.setdefault(ref, {"calls": 0, "fails": 0, "error_rate": 0.0})
         st["calls"] += 1
         if r.get("status") == "error":
             st["fails"] += 1
+        rcard = str(r.get("card") or "")
+        if rcard:
+            cs = by_card.setdefault(rcard, {"calls": 0, "fails": 0, "error_rate": 0.0})
+            cs["calls"] += 1
+            if r.get("status") == "error":
+                cs["fails"] += 1
     for st in by_model.values():
         st["error_rate"] = round(st["fails"] / max(1, st["calls"]), 3)
+    for cs in by_card.values():
+        cs["error_rate"] = round(cs["fails"] / max(1, cs["calls"]), 3)
     walls = [float(r.get("wall_ms") or 0) for r in rows if r.get("status") == "ok"]
     slow = sorted(by_model.items(), key=lambda kv: -kv[1]["calls"])[:limit]
     recent = [{"ts": r.get("ts"), "kind": r.get("kind"), "ref": f"{r.get('provider')}/{r.get('model')}",
+               "card": r.get("card") or "", "swarm": r.get("swarm") or "",
                "error_class": r.get("error_class"), "error": truncate(r.get("error", ""), 160)} for r in errors[:limit]]
-    out = {
+    out: dict[str, Any] = {
         "window_days": days,
-        "filters": {"kind": kind, "model": model, "run": run},
+        "filters": {"kind": kind, "model": model, "run": run, "swarm": swarm, "card": card},
         "total": len(rows),
         "errors": len(errors),
         "by_error_class": dict(by_class.most_common()),
@@ -179,6 +193,12 @@ async def tool_diagnose(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
     }
     if run:
         out["run"] = run
+    if swarm:
+        out["swarm"] = swarm
+    if card:
+        out["card"] = card
+    if by_card:
+        out["by_card"] = by_card
     return out
 
 

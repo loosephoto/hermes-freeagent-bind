@@ -31,9 +31,47 @@ class HttpTransport:
         self.port = port
         self.token = (ctx.env.get("FREEAGENT_HTTP_TOKEN") or "").strip()
         self.sessions: dict[str, asyncio.Queue[dict[str, Any]]] = {}
+        self._session_used: dict[str, float] = {}
+        self._session_closed: dict[str, asyncio.Event] = {}
+        self._session_sse: dict[str, int] = {}
+        self._sse_keepalive_s: float = 15.0
         self._srv: asyncio.AbstractServer | None = None
         self.bound_port = 0
         self._started = time.time()
+
+    def _ensure_session(self, sid: str) -> asyncio.Queue[dict[str, Any]]:
+        q = self.sessions.get(sid)
+        if q is None:
+            q = asyncio.Queue()
+            self.sessions[sid] = q
+            self._session_closed[sid] = asyncio.Event()
+        self._session_used[sid] = self.ctx.clock()
+        return q
+
+    def _close_session(self, sid: str) -> bool:
+        existed = sid in self.sessions
+        self.sessions.pop(sid, None)
+        self._session_used.pop(sid, None)
+        ev = self._session_closed.pop(sid, None)
+        if ev is not None:
+            ev.set()
+        if sid:
+            self.server.cancel_session(sid)
+        return existed
+
+    def sweep_sessions(self, now: float | None = None) -> int:
+        """TTL を過ぎた未使用セッションを掃除する（SSE 接続中は対象外）。"""
+        ttl = self.ctx.settings.http_session_ttl_s
+        if ttl <= 0:
+            return 0
+        t = self.ctx.clock() if now is None else float(now)
+        stale = [
+            sid for sid, last in list(self._session_used.items())
+            if (t - last) > ttl and self._session_sse.get(sid, 0) <= 0
+        ]
+        for sid in stale:
+            self._close_session(sid)
+        return len(stale)
 
     async def start(self) -> None:
         self._srv = await asyncio.start_server(self._handle_conn, self.host, self.port)
@@ -41,6 +79,10 @@ class HttpTransport:
         self.bound_port = addrs[0].getsockname()[1] if addrs else self.port
 
     async def close(self) -> None:
+        for ev in list(self._session_closed.values()):
+            ev.set()
+        for sid in list(self.sessions):
+            self.server.cancel_session(sid)
         if self._srv is not None:
             self._srv.close()
             await self._srv.wait_closed()
@@ -101,6 +143,7 @@ class HttpTransport:
 
     def health(self) -> dict[str, Any]:
         """死活確認用の最小情報（秘密・パス・在庫は含めない）。"""
+        self.sweep_sessions()
         try:
             tools = len(self.server.tools_list().get("tools") or [])
         except Exception:  # noqa: BLE001
@@ -144,8 +187,9 @@ class HttpTransport:
                 await self._write(writer, 204, extra={"Allow": "POST, GET, DELETE, OPTIONS"})
                 return
             if method == "DELETE":
-                sid = headers.get("mcp-session-id") or ""
-                self.sessions.pop(sid, None)
+                sid = (headers.get("mcp-session-id") or "").strip()
+                if sid:
+                    self._close_session(sid)
                 await self._write(writer, 204)
                 return
             if method == "GET":
@@ -185,21 +229,21 @@ class HttpTransport:
         except Exception:
             await self._write(writer, 400, b'{"error":"invalid JSON"}')
             return
+        self.sweep_sessions()
         sid = (headers.get("mcp-session-id") or "").strip()
         is_init = isinstance(msg, dict) and msg.get("method") == "initialize"
         if is_init:
             sid = uuid.uuid4().hex
-            self.sessions[sid] = asyncio.Queue()
-        elif sid and sid not in self.sessions:
+            queue = self._ensure_session(sid)
+        elif sid:
             # サーバ再起動でクライアントが古い Mcp-Session-Id を握ったままでも、そのまま引き継ぐ。
             # 再初期化しないクライアント（Hermes gateway 等）でも再起動後に復帰できる。
             # loopback + Host/Origin ガード済みなので同じマシンのクライアントだけが到達する。
-            self.sessions[sid] = asyncio.Queue()
-        elif not sid:
+            queue = self._ensure_session(sid)
+        else:
             # stdio 互換のセッションなし POST は許可する（ステートレス呼び出し）
             sid = ""
-
-        queue = self.sessions.get(sid)
+            queue = None
 
         async def emit(note: dict[str, Any]) -> None:
             if queue is not None:
@@ -209,13 +253,13 @@ class HttpTransport:
             replies: list[Any] = []
             for item in msg:
                 if isinstance(item, dict):
-                    replies.append(await self.server.handle_request(item, emit))
+                    replies.append(await self.server.handle_request(item, emit, session_id=sid))
                 else:
                     replies.append(_invalid())
             out = [r for r in replies if r is not None]
             payload: Any = out if out else None
         elif isinstance(msg, dict):
-            payload = await self.server.handle_request(msg, emit)
+            payload = await self.server.handle_request(msg, emit, session_id=sid)
         else:
             payload = _invalid()
         if payload is None:
@@ -231,19 +275,60 @@ class HttpTransport:
         if not sid:
             await self._write(writer, 400, b'{"error":"unknown session"}')
             return
-        queue = self.sessions.setdefault(sid, asyncio.Queue())
-        head = ("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
-                "Connection: close\r\nMcp-Session-Id: " + sid + "\r\n\r\n")
+        self.sweep_sessions()
+        queue = self._ensure_session(sid)
+        closed = self._session_closed.setdefault(sid, asyncio.Event())
+        self._session_sse[sid] = self._session_sse.get(sid, 0) + 1
+        crlf = "\x0d\x0a"
+        head = crlf.join([
+            "HTTP/1.1 200 OK",
+            "Content-Type: text/event-stream",
+            "Cache-Control: no-cache",
+            "Connection: close",
+            f"Mcp-Session-Id: {sid}",
+            "",
+            "",
+        ])
         writer.write(head.encode("latin1"))
         await writer.drain()
         try:
-            while True:
-                note = await queue.get()
-                data = json.dumps(note, ensure_ascii=False, separators=(",", ":"))
-                writer.write(("event: message\ndata: " + data + "\n\n").encode("utf-8"))
-                await writer.drain()
+            while not closed.is_set():
+                get_task = asyncio.create_task(queue.get())
+                close_task = asyncio.create_task(closed.wait())
+                try:
+                    done, pending = await asyncio.wait(
+                        {get_task, close_task},
+                        timeout=self._sse_keepalive_s,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                except BaseException:
+                    get_task.cancel()
+                    close_task.cancel()
+                    await asyncio.gather(get_task, close_task, return_exceptions=True)
+                    raise
+                for p in pending:
+                    p.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+                if close_task in done:
+                    break
+                if get_task in done:
+                    note = get_task.result()
+                    self._session_used[sid] = self.ctx.clock()
+                    data = json.dumps(note, ensure_ascii=False, separators=(",", ":"))
+                    writer.write(("event: message\ndata: " + data + "\n\n").encode("utf-8"))
+                    await writer.drain()
+                else:
+                    writer.write(b": keepalive\n\n")
+                    await writer.drain()
         except (ConnectionError, asyncio.CancelledError, OSError):
             return
+        finally:
+            rem = self._session_sse.get(sid, 1) - 1
+            if rem <= 0:
+                self._session_sse.pop(sid, None)
+            else:
+                self._session_sse[sid] = rem
 
 
 def _invalid() -> dict[str, Any]:

@@ -96,6 +96,56 @@ class StoreTest(unittest.TestCase):
         self.store.kv_delete("catalog", "nous")
         self.assertIsNone(self.store.kv_get("catalog", "nous"))
 
+    def test_migrate_legacy_v1_traces_table(self) -> None:
+        import sqlite3
+        legacy_path = os.path.join(self.tmp, "legacy.db")
+        c = sqlite3.connect(legacy_path)
+        c.execute(
+            "CREATE TABLE traces (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, "
+            "run TEXT NOT NULL DEFAULT '', tool TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT '', "
+            "provider TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', "
+            "error_class TEXT NOT NULL DEFAULT '', finish_reason TEXT NOT NULL DEFAULT '', "
+            "tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0, "
+            "wall_ms INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '')"
+        )
+        c.execute("INSERT INTO traces(ts, run, tool, kind, provider, model, status) VALUES(1.0,'r0','t','ask','nous','m','ok')")
+        c.commit()
+        c.close()
+        migrated = Store(legacy_path)
+        self.addCleanup(migrated.close)
+        migrated.add_trace(run="r1", tool="freeagent_ask", kind="ask", provider="nous", model="m",
+                           status="ok", card="t_w1", swarm="t_root")
+        self.assertEqual(len(migrated.traces_since(0, swarm="t_root")), 1)
+        self.assertEqual(len(migrated.traces_since(0, card="t_w1")), 1)
+        self.assertEqual(migrated.meta_get("schema_version"), "2")
+
+    def test_swarm_cards_notes_and_blackboard_conflicts(self) -> None:
+        self.store.swarm_register_card("t_root", "t_w1", role="worker", assignee="a", title="API")
+        # 空の role で更新しても既存 role は消えない
+        self.store.swarm_register_card("t_root", "t_w1", thought_session_id="ts_1")
+        cards = self.store.swarm_cards("t_root")
+        self.assertEqual(len(cards), 1)
+        self.assertEqual(cards[0]["role"], "worker")
+        self.assertEqual(cards[0]["thought_session_id"], "ts_1")
+        self.assertEqual(self.store.swarm_for_card("t_w1")["swarm_id"], "t_root")
+
+        self.store.swarm_note_add(swarm_id="t_root", card_id="t_w1", role="worker", author="w1",
+                                  key="port", kind="blackboard", body={"value": 8080})
+        self.store.swarm_note_add(swarm_id="t_root", card_id="t_w2", role="worker", author="w2",
+                                  key="port", kind="blackboard", body={"value": 9090})
+        bb = self.store.swarm_blackboard("t_root")
+        self.assertEqual(bb["values"]["port"], 9090)
+        self.assertEqual(bb["authors"]["port"], "w2")
+        self.assertEqual(len(bb["conflicts"]), 1)
+        self.assertFalse(bb["conflicts"][0]["resolved"])
+        # verifier が決着値を書くと resolved=True になる
+        self.store.swarm_note_add(swarm_id="t_root", card_id="t_v", role="verifier", author="rev",
+                                  key="port", kind="blackboard", body={"value": 8080})
+        bb2 = self.store.swarm_blackboard("t_root")
+        self.assertEqual(bb2["values"]["port"], 8080)
+        self.assertTrue(bb2["conflicts"][0]["resolved"])
+        self.assertEqual(self.store.swarm_list()[0]["swarm_id"], "t_root")
+
 
 if __name__ == "__main__":
     unittest.main()

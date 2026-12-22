@@ -6,7 +6,7 @@
 論文・百科事典・GitHub を調べたりします。**最終的な判断はメイン LLM が行います。**
 
 - Python 3.11 以上。サーバーの実行に追加ライブラリは不要です（stdlib のみ）。
-- 13 個のツール。推論は **18 プロバイダ**（Nous / OpenRouter / NVIDIA NIM / Hugging Face / Groq / Cloudflare Workers AI / Gemini API / Vercel AI Gateway / Ollama Cloud / Z.ai（GLM）/ Mistral / ModelScope / Cerebras / SambaNova / Novita / SiliconFlow / LongCat / opencode Zen）、検索は **30 ソース（既定 6 ＋ 明示指定 24）** に対応します。
+- 14 個のツール。推論は **18 プロバイダ**（Nous / OpenRouter / NVIDIA NIM / Hugging Face / Groq / Cloudflare Workers AI / Gemini API / Vercel AI Gateway / Ollama Cloud / Z.ai（GLM）/ Mistral / ModelScope / Cerebras / SambaNova / Novita / SiliconFlow / LongCat / opencode Zen）、検索は **30 ソース（既定 6 ＋ 明示指定 24）** に対応します。
 - Free と判定されたモデル・無料クレジット枠を利用します。**無制限無料ではなく、提供元の利用枠・権限・契約条件が適用されます。**
 - 状態は SQLite（WAL）1 ファイルに保存します。stdio と Streamable HTTP の両方で動きます。
 
@@ -37,7 +37,7 @@
 - 🔑 API キーの設定
 - 📚 知識バックエンド
 - 🤖 自動的に使わせたいとき
-- 🤖 KANBAN のワーカーから使うとき
+- 🤖 KANBAN のワーカー・Kanban Swarm から使うとき
 - 🛑 停止・再開する
 - 💾 データの保存と外部送信
 - ⚙ 環境変数
@@ -119,7 +119,7 @@ hermes config set mcp_servers.freeagent-bind.enabled true
 hermes mcp test freeagent-bind
 ```
 
-`Connected` と **13 tools** が出れば、サーバーの登録・接続は成功です。
+`Connected` と **14 tools** が出れば、サーバーの登録・接続は成功です。
 **これだけではモデルが回答できることまでは確認していません。** Hermes を再起動してから、会話で次を試してください。
 
 **まず検索を確認します（推論の接続は不要）。**
@@ -184,7 +184,7 @@ python scripts/windows/install_service.py --start     # 配置・登録・即起
 | ログ | `%LOCALAPPDATA%\hermes\logs\freeagent-autostart.log` / `freeagent-watchdog.log` |
 
 - 待ち受けは `127.0.0.1:8791`。`FREEAGENT_HTTP_PORT` / `FREEAGENT_HTTP_HOST` でランチャの待ち受けは変えられますが、**Windows の見張り VBS（`Hermes_Freeagent.vbs`）は `127.0.0.1:8791` を前提に監視・ロック・再起動を行うため、変更すると監視が働きません**（手動で `python -m freeagent http` を起動する場合は変更できます）。
-- 死活確認: `GET /healthz` → `{"ok":true,"name":"hermes-freeagent-bind","version":"1.0.0","tools":13,"pid":…,"uptime_s":…,"port":8791,"sessions":…}`。
+- 死活確認: `GET /healthz` → `{"ok":true,"name":"hermes-freeagent-bind","version":"1.1.0","tools":14,"pid":…,"uptime_s":…,"port":8791,"sessions":…}`。
 - 常駐ランチャは起動時に `%LOCALAPPDATA%\hermes\.env` と `%LOCALAPPDATA%\hermes\freeagent-service\freeagent.env` を読みます（既存の環境変数は上書きしません）。
 - **Linux / macOS 用の常駐配線は同梱していません。** `PYTHONPATH=src python -m freeagent http --host 127.0.0.1 --port 8791` を systemd `--user` などで常駐させてください。
 
@@ -237,9 +237,10 @@ freeagent_think で、この設計案を手順に分解してから検討して�
 | 前提を更新しながら往復相談する | `freeagent_consult` | discuss / review。`main_reply` で同じ `session_id` を再開。再開時はクールダウン中のモデルを外します |
 | 計画・仮説・改訂・別案を記録する | `freeagent_think` | 下の節を参照 |
 | サブが自分で知識検索する | `freeagent_agent` | 読み取り専用の調査ループ。回答の `[n]` を根拠番号と照合 |
-| 失敗の理由・遅さを記録から知る | `freeagent_diagnose` | 決定論（モデル呼び出し 0 回・ネットワーク 0 回）。traces を集計 |
+| 失敗の理由・遅さを記録から知る | `freeagent_diagnose` | 決定論（モデル呼び出し 0 回・ネットワーク 0 回）。traces を集計（`swarm` / `card` で絞り込み可） |
 | 依頼してよいかの裁定・完了報告の検査 | `freeagent_admit` | 決定論（モデル呼び出し 0 回）。受付の判定と `report` の形だけの検査 |
 | Hermes 本体を別プロセスで動かす | `freeagent_delegate` | **既定では無効**（`FREEAGENT_ALLOW_AGENT=1` で有効）。実作業の副作用がありえます |
+| Kanban Swarm の協調・検証・起票・観測 | `freeagent_swarm` | `plan` / `launch`（opt-in・`dry_run`可）/ `post` / `context` / `status` / `list` / `verify` / `synthesize`。`kanban.db` は read-only のみ |
 
 複数モデルを使うツールは、`models` を省略すると、資格情報・品質統計・クールダウンなどを考慮して候補を選びます。
 **選んだ全モデルの応答を保証するものではありません。** 初回は `size=2` 程度で試すと切り分けやすくなります。
@@ -291,7 +292,7 @@ freeagent_think で、この設計案を手順に分解してから検討して�
 | 症状 | 確認・対処 |
 |---|---|
 | ツールが出てこない | `hermes mcp test freeagent-bind` で登録と接続を確認。設定変更後は Hermes を再起動 |
-| 接続テストは成功したが回答できない | 接続テストは 13 ツールの発見まで。`freeagent_ask` で実応答を試し、キー・利用枠・プロキシを確認 |
+| 接続テストは成功したが回答できない | 接続テストは 14 ツールの発見まで。`freeagent_ask` で実応答を試し、キー・利用枠・プロキシを確認 |
 | 検索はできるが相談だけ失敗する | 推論の接続問題です。キー未設定なら設定。Nous を使うなら `hermes proxy start` |
 | `nous` が `WinError 10061` | ローカルプロキシが停止しています。他プロバイダが使えるなら全体は止まりません |
 | `401`、認証を示す `403` | キー・トークン権限を確認。HF では **Make calls to Inference Providers** が必要。変更後は再起動 |
@@ -486,7 +487,7 @@ freeagent_think で、この設計案を手順に分解してから検討して�
 - 書き換えたら **Hermes を再起動**します。
 - 判断規則は「いつ使うか」の目安で、使うかどうかの最終判断はモデルです。確実に使いたい場面ではツール名を指定してください。
 
-## 🤖 KANBAN のワーカーから使うとき
+## 🤖 KANBAN のワーカー・Kanban Swarm から使うとき
 
 ワーカーは**カードの担当プロファイル**として起動し、そのプロファイルの `mcp_servers` だけを見ます。
 メインのプロファイルに登録してあっても、ワーカーのプロファイルに無ければツールは見えません。
@@ -496,7 +497,18 @@ hermes -p <ワーカーのプロファイル> mcp test freeagent-bind
 ```
 
 複数のワーカーが同時に動く環境では、stdio（ワーカーごとに 1 プロセス）より **HTTP モード（1 プロセスを共有）** がおすすめです。
-HTTP に切り替えると、SQLite の状態だけでなく、プロセス内のレート制御も共有されます。
+HTTP に切り替えると、SQLite の状態だけでなく、プロセス内のレート制御も共有されます。HTTP トランスポートはセッション単位でキャンセルを分離し、未使用セッションは `FREEAGENT_HTTP_SESSION_TTL`（既定 3600 秒）で自動回収します。
+
+### Kanban Swarm 連携（`freeagent_swarm`）
+
+Hermes の **Kanban Swarm v1**（`root` ブラックボード → 並列ワーカー → `verifier` ゲート → `synthesizer`）に合わせて、次の分担で使います。
+
+- **境界の原則**: 作業状態とスケジューリングの持ち主は常に Hermes KANBAN です。このサーバーは `kanban.db` を **厳格な read-only（`?mode=ro` + `PRAGMA query_only=ON`）** でしか開かず、書き込み・作成は一切行いません。
+- **計画・起票（親 / オーケストレータ）**: `freeagent_swarm(action="plan", goal=..., profiles=[...])` で構成案と CLI コマンドを作り、`launch`（`dry_run=true` で事前確認可）で `hermes kanban swarm --json` を起票します。`launch` は既定無効（`FREEAGENT_ALLOW_AGENT=1` または `FREEAGENT_ALLOW_SWARM_LAUNCH=1` で opt-in）で、フェンス環境（`HERMES_DELEGATED_CHILD_CONTEXT` / `HERMES_KANBAN_TASK`）では拒否します。**注意**: 常駐 HTTP をワーカーと共有する構成で起票フラグを有効にすると、ワーカーからも HTTP 経由で `launch` を呼べるようになるため、起票を親だけに絞りたい場合は stdio の親セッションまたは別ポートで設定してください。
+- **並列ワーカーの協調**: 各ワーカーは `freeagent_think(card=<担当カードID>, swarm=<root_id>)` で自分専用の思考台帳に記録し（他ワーカーと競合なし）、共有事項・引き継ぎ・詰まりは `freeagent_swarm(action="post", swarm_id=<root_id>, card=<担当ID>, kind="blackboard"|"handoff"|"finding"|"blocker", ...)` で追記します。`kind="blackboard"` は Hermes root カードへそのまま貼れる `kanban_comment_body`（`[swarm:blackboard] {...}`）を返し、異なるワーカーが同一キーへ異なる値を書いた場合は競合を自動検出します。
+- **横断参照・進捗確認**: `context` で全ワーカーの思考台帳・共有ブラックボード（`kanban.db` と `state.db` のマージ＋未同期キー）・ノート・`traces` 要約を一括取得できます。`status` / `list` で Swarm の現在地と一覧を確認できます。
+- **Verifier ゲート & Synthesizer 統合**: Verifier は `verify` で全ワーカー完了・検証証拠（`evidence.commands` / `criteria`）・未解決ブロッカー・必須キー・ブラックボード競合を決定論で検査し（`review_with_llm=true` で別モデル査読も追加可）、そのまま `kanban_complete(metadata=gate_metadata)` または `kanban_block(reason=block_reason)` に渡せます。Synthesizer は `synthesize` でゲート通過を確認した統合バンドル（任意で `use_llm=true` の下書き）を取得できます。
+- **Swarm 単位の診断**: `freeagent_diagnose(swarm=<root_id>)` で Swarm 全体およびカード別の呼び出し回数・失敗内訳を集計できます。
 
 ## 🛑 停止・再開する
 
@@ -515,12 +527,12 @@ hermes config set mcp_servers.freeagent-bind.enabled true
 **「読み取り専用」は外部サイトやリポジトリを書き換えないという意味です。ローカルへの保存はあります。**
 
 - 保存先は `FREEAGENT_STATE_DIR`。既定は Windows が `%LOCALAPPDATA%\hermes-freeagent-bind`、Linux / macOS が `$XDG_STATE_HOME/hermes-freeagent-bind`（未設定なら `~/.local/state/hermes-freeagent-bind`）。
-- `state.db`（SQLite・WAL）に、traces（呼び出し記録）・モデル品質統計・クールダウン・クォータ・相談セッション・思考台帳・受付記録を保存します。
+- `state.db`（SQLite・WAL）に、traces（呼び出し記録）・モデル品質統計・クールダウン・クォータ・相談セッション・思考台帳・受付記録・Swarm 共有ノートとカード対応を保存します。
 - 同じ `FREEAGENT_STATE_DIR` を複数のプロセスで共有できます（stdio と常駐 HTTP の併用でも同じ SQLite を使います）。
 - 相談セッションには問いや回答、思考台帳には検討内容が保存されます。**自動では消えません**（traces だけは起動時の保守で `FREEAGENT_TRACE_KEEP_DAYS` 既定 30 日より古い行を削除します）。
 - 起動時の保守で `<state>/backups/` に状態 DB のバックアップを日次で作成し、直近 5 世代を残します（`FREEAGENT_BACKUP_KEEP` / `FREEAGENT_BACKUP_INTERVAL_H`）。
 - 推論のプロンプトや根拠は選ばれたモデルの提供元へ、検索語は指定した検索サービスへ送ります。**機密・個人情報を渡す前に、提供元の利用条件と保存方針を確認してください。**
-- `freeagent_delegate` はフルツール付き Hermes を別プロセスで起動する例外です。`FREEAGENT_ALLOW_AGENT=1` で許可する前に、作業の副作用を理解してください。
+- `freeagent_delegate` と `freeagent_swarm(action="launch")` は Hermes CLI を別プロセスで起動する例外です。`FREEAGENT_ALLOW_AGENT=1`（または `FREEAGENT_ALLOW_SWARM_LAUNCH=1`）で許可する前に、作業の副作用を理解してください。
 
 ### 保守（バックアップ・剪定・VACUUM）
 
@@ -561,10 +573,13 @@ PYTHONPATH=src python -m freeagent maintain [--backup] [--vacuum] [--prune-days 
 | `FREEAGENT_QUOTA_RPD` / `FREEAGENT_QUOTA_RPD_<PROVIDER>` | 0 | 1 日あたりの要求上限（0 で無効・原子的に予約） |
 | `FREEAGENT_HTTP_TOKEN` | 空 | HTTP の Bearer 必須化（空なら loopback の Host/Origin ガードのみ） |
 | `FREEAGENT_HTTP_ALLOW_HOST` | 空 | Host ガードで追加許可するホスト名 |
+| `FREEAGENT_HTTP_SESSION_TTL` | 3600 | HTTP の未使用セッション自動回収までの秒数（0 で無効・SSE 接続中は除外） |
 | `FREEAGENT_HTTP_PORT` / `FREEAGENT_HTTP_HOST` | 8791 / 127.0.0.1 | 常駐ランチャ（`run_server.pyw`）の待ち受け。**Windows の監視 VBS は 8791 / 127.0.0.1 固定前提**（変える場合は VBS 側も同じ値に直す必要あり） |
 | `FREEAGENT_ENV_FILE` / `FREEAGENT_KEEP_SESSION_ENV` | 空 | 常駐ランチャが読む追加の env ファイル / セッション env 除去の無効化 |
-| `FREEAGENT_ALLOW_AGENT` | 空 | `freeagent_delegate` の有効化（`1` で有効。既定は無効） |
-| `FREEAGENT_HERMES_BIN` | `hermes` | delegate が起動する Hermes CLI（パス or コマンド） |
+| `FREEAGENT_ALLOW_AGENT` | 空 | `freeagent_delegate` と `freeagent_swarm(action="launch")` の有効化（`1` で有効。既定は無効） |
+| `FREEAGENT_ALLOW_SWARM_LAUNCH` | 空 | `freeagent_swarm(action="launch")` のみを単独で有効化（`1` で有効。既定は無効） |
+| `FREEAGENT_KANBAN_DB` | 空 | `freeagent_swarm` が read-only で参照する `kanban.db` パスの明示上書き（省略時は `HERMES_KANBAN_DB` / `HERMES_HOME` から自動解決） |
+| `FREEAGENT_HERMES_BIN` | `hermes` | delegate / swarm launch が起動する Hermes CLI（パス or コマンド） |
 | `FREEAGENT_ADMIT_MODE` | 空 | admit の accept_mode 上書き（off / observe / auto） |
 | `FREEAGENT_BASE_URL` / `FREEAGENT_API_KEY` | `http://127.0.0.1:8645/v1` / 空 | `nous`（Hermes proxy）の接続先とキー。キー未設定時は `LOCALAPPDATA` がある環境で `%LOCALAPPDATA%\hermes\proxy_token` を読む（`FREEAGENT_PROXY_TOKEN_FILE` で差し替え可） |
 | `FREEAGENT_<PROVIDER>_BASE_URL` | — | 提供元の接続先を差し替え（例 `FREEAGENT_ZAI_BASE_URL`） |
@@ -600,14 +615,15 @@ src/freeagent/
   sources_extra.py       追加 24 ソース（SourceSpec 1 行＋パーサ。custom / gate / precheck）
   sources.py             レジストリ（30）・search_source・knowledge_lookup
   tools/                 think / ask(ask,panel,map,fanout) / knowledge(lookup,grounded) / models(models,diagnose)
-                         / consult / agent / delegate / admit
+                         / consult / agent / delegate / admit / swarm
   core/
     ctx.py               Settings / Ctx / CallScope(contextvars) / 予算
-    store.py             SQLite(WAL) スキーマと原子的操作
+    store.py             SQLite(WAL) スキーマと原子的操作（traces・思考台帳・Swarm 共有ノート）
+    kanban_ro.py         Hermes kanban.db の厳格 read-only リーダー（トポロジ・ブラックボード・進捗）
     runner.py            run_parallel / Coalescer
     httpc.py             UrllibHttp（http.client・to_thread・bounded_connect）
     util.py
-tests/                   156 テスト（FakeHttp・実 stdio サブプロセス往復・HTTP ガード・healthz・実ローカル HTTP・保守）
+tests/                   179 テスト（FakeHttp・実 stdio サブプロセス往復・HTTP ガード・セッション分離・Swarm・kanban_ro・保守）
 scripts/check.py         compileall + 全テスト
 scripts/windows/
   run_server.pyw         常駐サーバー起動（pythonw・env 読み込み・セッション env 除去・ログ）
@@ -616,7 +632,7 @@ scripts/windows/
 ```
 
 - CI（GitHub Actions）は ubuntu-latest / windows-latest × Python 3.11〜3.13 で `pip install -e .` → `python scripts/check.py` を実行します。
-- 実測（2026-12-17・開発環境）: テスト 156 件緑（約 8.5 秒）。`tools/list` は 13 ツール・12,989 文字（description 合計 1,734 文字）。追加 24 ソース中 20 本で実データの引用を確認。zenodo は接続予算の共有で 25 秒期限切れ → 1.39 秒（英語）/ 2.51 秒（日本語）で 3 件取得。既定ソースは wikipedia 0.86 / crossref 2.32 / openalex 1.75 / github 0.38 / mdn 0.47 / zenodo 1.50 秒（各 2 件）。
+- 実測（2026-12-22・開発環境）: テスト 179 件緑（約 11.3 秒）。`tools/list` は 14 ツール・17,043 文字（description 合計 2,045 文字）。追加 24 ソース中 20 本で実データの引用を確認。zenodo は接続予算の共有で 25 秒期限切れ → 1.39 秒（英語）/ 2.51 秒（日本語）で 3 件取得。既定ソースは wikipedia 0.86 / crossref 2.32 / openalex 1.75 / github 0.38 / mdn 0.47 / zenodo 1.50 秒（各 2 件）。
 
 ## 📄 ライセンス
 

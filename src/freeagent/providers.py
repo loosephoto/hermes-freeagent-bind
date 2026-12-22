@@ -505,6 +505,7 @@ async def call_model(
     url = spec.base_url.rstrip("/") + spec.chat_path
     scope = current_scope()
     run_id, tool = (scope.run_id, scope.tool) if scope else ("", "")
+    trace_card, trace_swarm = (scope.card, scope.swarm) if scope else ("", "")
 
     import asyncio
 
@@ -533,7 +534,8 @@ async def call_model(
                 if ctx.settings.trace_enabled:
                     tid = ctx.store.add_trace(run=run_id, tool=tool, kind=kind, provider=provider, model=model,
                                               status="ok", finish_reason=finish, tokens_in=tokens["in"],
-                                              tokens_out=tokens["out"], wall_ms=wall_ms)
+                                              tokens_out=tokens["out"], wall_ms=wall_ms,
+                                              card=trace_card, swarm=trace_swarm)
                 else:
                     tid = 0
                 ctx.store.observe(provider, model, kind, True)
@@ -558,7 +560,8 @@ async def call_model(
         ctx.store.observe(provider, model, "", False)
     if ctx.settings.trace_enabled:
         ctx.store.add_trace(run=run_id, tool=tool, kind=kind, provider=provider, model=model, status="error",
-                            error_class=error_class, wall_ms=wall_ms, error=err_text)
+                            error_class=error_class, wall_ms=wall_ms, error=err_text,
+                            card=trace_card, swarm=trace_swarm)
     return {"ok": False, "error": err_text or error_class, "error_class": error_class, "provider": provider,
             "model": model, "ref": ref, "wall_ms": wall_ms, "status": status}
 

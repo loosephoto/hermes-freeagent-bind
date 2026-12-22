@@ -54,7 +54,9 @@ CREATE TABLE IF NOT EXISTS traces (
     tokens_in INTEGER NOT NULL DEFAULT 0,
     tokens_out INTEGER NOT NULL DEFAULT 0,
     wall_ms INTEGER NOT NULL DEFAULT 0,
-    error TEXT NOT NULL DEFAULT ''
+    error TEXT NOT NULL DEFAULT '',
+    card TEXT NOT NULL DEFAULT '',
+    swarm TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS thoughts (
     session_id TEXT PRIMARY KEY,
@@ -80,10 +82,34 @@ CREATE TABLE IF NOT EXISTS admissions (
     strength TEXT NOT NULL DEFAULT '',
     row_json TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS swarm_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    swarm_id TEXT NOT NULL,
+    card_id TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'worker',
+    author TEXT NOT NULL DEFAULT '',
+    key TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'note',
+    body_json TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS swarm_cards (
+    swarm_id TEXT NOT NULL,
+    card_id TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'worker',
+    assignee TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    thought_session_id TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (swarm_id, card_id)
+);
 CREATE INDEX IF NOT EXISTS idx_adm_key ON admissions(source, thread, trigger_id);
 CREATE INDEX IF NOT EXISTS idx_obs_pm ON model_obs(provider, model, kind);
 CREATE INDEX IF NOT EXISTS idx_traces_ts ON traces(ts);
 CREATE INDEX IF NOT EXISTS idx_traces_run ON traces(run);
+CREATE INDEX IF NOT EXISTS idx_swarm_notes_swarm ON swarm_notes(swarm_id, id);
+CREATE INDEX IF NOT EXISTS idx_swarm_notes_key ON swarm_notes(swarm_id, key, id);
+CREATE INDEX IF NOT EXISTS idx_swarm_cards_card ON swarm_cards(card_id);
 """
 
 
@@ -105,10 +131,21 @@ class Store:
             self._c.execute("PRAGMA synchronous=NORMAL")
             self._c.execute("PRAGMA busy_timeout=10000")
             self._c.executescript(_SCHEMA)
+            self._migrate()
             self._c.execute(
-                "INSERT INTO meta(key, value) VALUES('schema_version','1') "
-                "ON CONFLICT(key) DO NOTHING"
+                "INSERT INTO meta(key, value) VALUES('schema_version','2') "
+                "ON CONFLICT(key) DO UPDATE SET value='2'"
             )
+
+    def _migrate(self) -> None:
+        """既存 v1.0.x の DB に追加列とインデックスを安全に足す（冪等）。"""
+        cols = {str(r["name"]) for r in self._c.execute("PRAGMA table_info(traces)").fetchall()}
+        if "card" not in cols:
+            self._c.execute("ALTER TABLE traces ADD COLUMN card TEXT NOT NULL DEFAULT ''")
+        if "swarm" not in cols:
+            self._c.execute("ALTER TABLE traces ADD COLUMN swarm TEXT NOT NULL DEFAULT ''")
+        self._c.execute("CREATE INDEX IF NOT EXISTS idx_traces_swarm ON traces(swarm)")
+        self._c.execute("CREATE INDEX IF NOT EXISTS idx_traces_card ON traces(card)")
 
     def close(self) -> None:
         with self._lock:
@@ -250,16 +287,19 @@ class Store:
         tokens_out: int = 0,
         wall_ms: int = 0,
         error: str = "",
+        card: str = "",
+        swarm: str = "",
         ts: float | None = None,
     ) -> int:
         with self.tx() as c:
             cur = c.execute(
                 "INSERT INTO traces(ts, run, tool, kind, provider, model, status, error_class, finish_reason,"
-                " tokens_in, tokens_out, wall_ms, error) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " tokens_in, tokens_out, wall_ms, error, card, swarm) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     time.time() if ts is None else ts,
                     run, tool, kind, provider, model, status, error_class, finish_reason,
                     int(tokens_in or 0), int(tokens_out or 0), int(wall_ms or 0), error[:1000],
+                    str(card or ""), str(swarm or ""),
                 ),
             )
             return int(cur.lastrowid or 0)
@@ -271,6 +311,8 @@ class Store:
         kind: str = "",
         model: str = "",
         run: str = "",
+        card: str = "",
+        swarm: str = "",
         limit: int = 2000,
     ) -> list[dict[str, Any]]:
         sql = "SELECT * FROM traces WHERE ts >= ?"
@@ -284,6 +326,12 @@ class Store:
         if run:
             sql += " AND run = ?"
             params.append(run)
+        if card:
+            sql += " AND card = ?"
+            params.append(card)
+        if swarm:
+            sql += " AND swarm = ?"
+            params.append(swarm)
         sql += " ORDER BY ts DESC, id DESC LIMIT ?"
         params.append(max(1, int(limit)))
         return [dict(r) for r in self._all(sql, tuple(params))]
@@ -435,3 +483,165 @@ class Store:
             if isinstance(val, dict):
                 out.append(val)
         return out
+
+    # -- Kanban Swarm 協調ストア（追記型ノート・カード対応） -------------
+    def swarm_register_card(
+        self,
+        swarm_id: str,
+        card_id: str,
+        *,
+        role: str = "",
+        assignee: str = "",
+        title: str = "",
+        thought_session_id: str = "",
+        ts: float | None = None,
+    ) -> None:
+        now = time.time() if ts is None else float(ts)
+        with self.tx() as c:
+            row = c.execute(
+                "SELECT role, assignee, title, thought_session_id FROM swarm_cards WHERE swarm_id=? AND card_id=?",
+                (swarm_id, card_id),
+            ).fetchone()
+            if row is None:
+                c.execute(
+                    "INSERT INTO swarm_cards(swarm_id, card_id, role, assignee, title, thought_session_id, updated_at) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    (swarm_id, card_id, role or "worker", assignee, title, thought_session_id, now),
+                )
+            else:
+                c.execute(
+                    "UPDATE swarm_cards SET role=?, assignee=?, title=?, thought_session_id=?, updated_at=? "
+                    "WHERE swarm_id=? AND card_id=?",
+                    (
+                        role or str(row["role"] or "worker"),
+                        assignee or str(row["assignee"] or ""),
+                        title or str(row["title"] or ""),
+                        thought_session_id or str(row["thought_session_id"] or ""),
+                        now,
+                        swarm_id,
+                        card_id,
+                    ),
+                )
+
+    def swarm_cards(self, swarm_id: str) -> list[dict[str, Any]]:
+        rows = self._all(
+            "SELECT swarm_id, card_id, role, assignee, title, thought_session_id, updated_at "
+            "FROM swarm_cards WHERE swarm_id=? ORDER BY updated_at ASC, card_id ASC",
+            (swarm_id,),
+        )
+        return [dict(r) for r in rows]
+
+    def swarm_for_card(self, card_id: str) -> dict[str, Any] | None:
+        row = self._one(
+            "SELECT swarm_id, card_id, role, assignee, title, thought_session_id, updated_at "
+            "FROM swarm_cards WHERE card_id=? ORDER BY updated_at DESC LIMIT 1",
+            (card_id,),
+        )
+        return dict(row) if row is not None else None
+
+    def swarm_note_add(
+        self,
+        *,
+        swarm_id: str,
+        card_id: str = "",
+        role: str = "worker",
+        author: str = "",
+        key: str = "",
+        kind: str = "note",
+        body: dict[str, Any],
+        ts: float | None = None,
+    ) -> dict[str, Any]:
+        now = time.time() if ts is None else float(ts)
+        raw = json.dumps(body, ensure_ascii=False, sort_keys=True)
+        with self.tx() as c:
+            cur = c.execute(
+                "INSERT INTO swarm_notes(swarm_id, card_id, role, author, key, kind, body_json, created_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (swarm_id, card_id, role or "worker", author, key, kind or "note", raw, now),
+            )
+            nid = int(cur.lastrowid or 0)
+        return {
+            "id": nid, "swarm_id": swarm_id, "card_id": card_id, "role": role or "worker",
+            "author": author, "key": key, "kind": kind or "note", "body": body, "created_at": now,
+        }
+
+    def swarm_notes(
+        self,
+        swarm_id: str,
+        *,
+        kind: str = "",
+        card_id: str = "",
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        sql = "SELECT id, swarm_id, card_id, role, author, key, kind, body_json, created_at FROM swarm_notes WHERE swarm_id=?"
+        params: list[Any] = [swarm_id]
+        if kind:
+            sql += " AND kind=?"
+            params.append(kind)
+        if card_id:
+            sql += " AND card_id=?"
+            params.append(card_id)
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(max(1, int(limit)))
+        rows = list(reversed(self._all(sql, tuple(params))))
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                body = json.loads(r["body_json"])
+            except Exception:
+                body = {}
+            out.append({
+                "id": int(r["id"]), "swarm_id": str(r["swarm_id"]), "card_id": str(r["card_id"]),
+                "role": str(r["role"]), "author": str(r["author"]), "key": str(r["key"]),
+                "kind": str(r["kind"]), "body": body if isinstance(body, dict) else {"value": body},
+                "created_at": float(r["created_at"]),
+            })
+        return out
+
+    def swarm_blackboard(self, swarm_id: str) -> dict[str, Any]:
+        """Swarm の blackboard ノートを後勝ちマージし、異著者・異値の衝突も検出する。"""
+        notes = self.swarm_notes(swarm_id, kind="blackboard", limit=1000)
+        values: dict[str, Any] = {}
+        authors: dict[str, str] = {}
+        updated_at: dict[str, float] = {}
+        history: dict[str, list[dict[str, Any]]] = {}
+        for n in notes:
+            key = str(n.get("key") or "").strip()
+            if not key:
+                continue
+            val = n["body"].get("value") if isinstance(n.get("body"), dict) else None
+            who = str(n.get("author") or n.get("card_id") or n.get("role") or "unknown")
+            values[key] = val
+            authors[key] = who
+            updated_at[key] = float(n.get("created_at") or 0.0)
+            history.setdefault(key, []).append({
+                "author": who, "card_id": n.get("card_id") or "", "role": n.get("role") or "worker",
+                "value": val, "created_at": float(n.get("created_at") or 0.0),
+            })
+        conflicts: list[dict[str, Any]] = []
+        for key, entries in history.items():
+            distinct_vals: set[str] = set()
+            distinct_writers: set[str] = set()
+            for e in entries:
+                distinct_vals.add(json.dumps(e["value"], ensure_ascii=False, sort_keys=True))
+                distinct_writers.add(e["card_id"] or e["author"])
+            if len(distinct_vals) >= 2 and len(distinct_writers) >= 2:
+                last_role = str(entries[-1].get("role") or "").lower()
+                resolved = last_role in ("verifier", "synthesizer", "orchestrator", "root")
+                conflicts.append({"key": key, "entries": entries, "resolved": resolved})
+        return {"values": values, "authors": authors, "updated_at": updated_at, "conflicts": conflicts}
+
+    def swarm_list(self, limit: int = 20) -> list[dict[str, Any]]:
+        rows = self._all(
+            "SELECT swarm_id, MAX(ts) AS last_ts, SUM(card_cnt) AS cards, SUM(note_cnt) AS notes FROM ("
+            "  SELECT swarm_id, MAX(updated_at) AS ts, COUNT(*) AS card_cnt, 0 AS note_cnt FROM swarm_cards GROUP BY swarm_id "
+            "  UNION ALL "
+            "  SELECT swarm_id, MAX(created_at) AS ts, 0 AS card_cnt, COUNT(*) AS note_cnt FROM swarm_notes GROUP BY swarm_id"
+            ") GROUP BY swarm_id ORDER BY last_ts DESC LIMIT ?",
+            (max(1, int(limit)),),
+        )
+        return [
+            {"swarm_id": str(r["swarm_id"]), "last_updated": float(r["last_ts"] or 0.0),
+             "cards": int(r["cards"] or 0), "notes": int(r["notes"] or 0)}
+            for r in rows
+        ]

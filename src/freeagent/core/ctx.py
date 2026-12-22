@@ -39,6 +39,7 @@ class Settings:
     backup_dir: str = ""
     backup_keep: int = 5
     backup_interval_h: float = 24.0
+    http_session_ttl_s: float = 3600.0
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Settings":
@@ -77,6 +78,7 @@ class Settings:
             backup_dir=str(env.get("FREEAGENT_BACKUP_DIR") or os.path.join(state_dir, "backups")),
             backup_keep=i("FREEAGENT_BACKUP_KEEP", 5, 1, 100),
             backup_interval_h=f("FREEAGENT_BACKUP_INTERVAL_H", 24.0, 0.0, 24.0 * 365.0),
+            http_session_ttl_s=f("FREEAGENT_HTTP_SESSION_TTL", 3600.0, 0.0, 604800.0),
         )
 
 
@@ -99,6 +101,8 @@ class CallScope:
     progress: Callable[[float, float, str | None], Awaitable[None]] | None = None
     request_id: Any = None
     cancelled: bool = False
+    swarm: str = ""
+    card: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 
 

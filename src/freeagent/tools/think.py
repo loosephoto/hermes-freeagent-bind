@@ -421,6 +421,7 @@ _SCHEMA = schema({
     "session_id": S("継続する台帳のID（返り値の next_call に同梱。省略で新規）"),
     "view": B("台帳を読むだけ（書かない）。session_id か card が必要"),
     "card": S("KANBAN のカード ID。同じ card で呼び続けると同じ台帳を継続する"),
+    "swarm": S("KANBAN Swarm の root_id。card と併用すると Swarm へ紐づけ、traces にも記録する"),
     "brief": B("view と併用。現行の道筋だけを返す"),
     "question": S("解こうとしている問い"),
     "kind": S("思考の種類: step / hypothesis / test / conclusion"),
@@ -452,6 +453,11 @@ _SCHEMA = schema({
 async def tool_think(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
     sid = as_str(args.get("session_id")).strip()
     card = as_str(args.get("card")).strip()
+    swarm = as_str(args.get("swarm") or args.get("swarm_id") or args.get("root_id")).strip()
+    if card and not swarm:
+        hit = ctx.store.swarm_for_card(card)
+        if hit and hit.get("swarm_id"):
+            swarm = str(hit["swarm_id"])
     if card and not sid:
         row = ctx.store.kv_get("cards", card)
         if isinstance(row, dict) and row.get("session_id"):
@@ -464,6 +470,8 @@ async def tool_think(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
             return {"error": f"台帳が見つかりません: {sid}"}
         data = _view(ledger, bool(as_flag(args.get("brief"))))
         data["session_id"] = sid
+        if swarm:
+            data["swarm"] = swarm
         return data
 
     thought = as_str(args.get("thought")).strip()
@@ -497,6 +505,8 @@ async def tool_think(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
             continue
         if card:
             ctx.store.kv_set("cards", card, {"session_id": sid})
+            if swarm:
+                ctx.store.swarm_register_card(swarm, card, thought_session_id=sid)
         break
     else:
         return {"error": "台帳が並行更新されました。view で読み直してから再送してください", "session_id": sid}
@@ -504,7 +514,7 @@ async def tool_think(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
     needed = bool(work.get("next_thought_needed", True))
     nxt = {"tool": "freeagent_think",
            "args": {"session_id": sid, "thought": "<次の思考>", "thought_number": int(step["n"]) + 1, "verify": False}} if needed else None
-    return {
+    out: dict[str, Any] = {
         "session_id": sid,
         "step": step,
         "ledger": _ledger_summary(work),
@@ -514,6 +524,9 @@ async def tool_think(args: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
         "verification": verification,
         "alternatives": alternatives,
     }
+    if swarm:
+        out["swarm"] = swarm
+    return out
 
 
 TOOL = Tool(name="freeagent_think", description=_DESC, input_schema=_SCHEMA, handler=tool_think)

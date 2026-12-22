@@ -29,7 +29,16 @@ def _cmd(ctx: Ctx) -> list[str]:
     raw = (ctx.env.get("FREEAGENT_HERMES_BIN") or "hermes").strip()
     if os.path.exists(raw):
         return [raw]
-    return shlex.split(raw, posix=True)
+    parts = shlex.split(raw, posix=(os.name != "nt"))
+    if os.name == "nt":
+        cleaned: list[str] = []
+        for p in parts:
+            if len(p) >= 2 and p[0] == p[-1] and p[0] in ('"', "'"):
+                cleaned.append(p[1:-1])
+            else:
+                cleaned.append(p)
+        return cleaned
+    return parts
 
 
 async def _run_delegate(ctx: Ctx, effective: str, timeout: float) -> dict[str, Any]:
